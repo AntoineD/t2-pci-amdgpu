@@ -489,7 +489,7 @@ Measured on iMac20,2 (Radeon Pro 5700), `glmark2` terrain at 2560×1440:
 
 `auto` costs nothing at idle: the core sleeps between frames. `low` came from
 the t2linux hybrid-graphics guide's advice for MacBook dGPUs; nothing on this
-iMac needed it. On 7.2 and older kernels the fan daemon follows the GPU temperature only when it finds the GPU's sensor, which the packaged T2FanRD does not do at boot (see CLAUDE.md, "Fan daemon config path"); in the 5-minute run the GPU stayed below the fan curve's 60 °C start until the last 30 s. On 7.3+ kernels the SMC's own curve drives the fan and reads the GPU die temperature: under a 45 W GPU load the fan stayed at 1200 RPM for about 290 s, then rose to about 2000.
+iMac needed it. On 7.2 and older kernels the fan daemon follows the GPU temperature only when it finds the GPU's sensor, which the packaged T2FanRD does not do at boot (see [docs/fan.md](docs/fan.md), "Fan daemon config path"); in the 5-minute run the GPU stayed below the fan curve's 60 °C start until the last 30 s. On 7.3+ kernels the SMC's own curve drives the fan and reads the GPU die temperature: under a 45 W GPU load the fan stayed at 1200 RPM for about 290 s, then rose to about 2000.
 
 `high` holds the top clock even at idle and was not measured. If LACT's
 daemon (`lactd`) is enabled, it sets this level too; use LACT instead.

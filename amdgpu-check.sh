@@ -55,7 +55,7 @@ fi
 # 7.2.9-310.t2 added an iMac20,x DMI quirk table, imac5k_table, without its {}
 # terminator: 0x2b0 bytes = 2 x 344-byte entries and no sentinel, so
 # dmi_check_system() reads past it.  Depending on the build that oopses the
-# probe or boots by luck (CLAUDE.md, layer 4).  Flag such a kernel before it is
+# probe or boots by luck (docs/gpu-boot.md, layer 4).  Flag such a kernel before it is
 # booted.  7.3.3-310.t2 ships it intact: 0x408 = the same two entries plus the
 # terminator.  The cursor flicker of the tiled 5K mode shows with both sizes,
 # so the overrun does not cause it.
@@ -221,7 +221,7 @@ fi
 
 # On a boot where the warmfix reset the GPU, the reset wipes the HDMI audio
 # function's config space and snd_hda_intel's probe of it fails: no HDMI/DP
-# audio until the next boot with a good cold probe (known gap, see CLAUDE.md).
+# audio until the next boot with a good cold probe (known gap, see docs/gpu-boot.md).
 for aud in /sys/bus/pci/devices/*; do
   read -r ven 2>/dev/null < "$aud/vendor" || continue
   read -r cls 2>/dev/null < "$aud/class"  || continue

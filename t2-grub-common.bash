@@ -52,7 +52,7 @@ grubenv_var() {
 has_word() { [[ " $2 " == *[[:space:]]"$1"[[:space:]]* ]]; }
 
 # nomodeset_blocks STRING — STRING has nomodeset and nothing overrides it.  Any
-# amdgpu.modeset=<value> word re-enables the amdgpu probe (CLAUDE.md, layer 4),
+# amdgpu.modeset=<value> word re-enables the amdgpu probe (docs/gpu-boot.md, layer 4),
 # the same combination the warmfix unit's conditions accept.
 nomodeset_blocks() {
   local w words
