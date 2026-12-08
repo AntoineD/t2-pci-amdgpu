@@ -155,8 +155,50 @@ no `fan1_output`.
     Throttle") read 100 and the zone targets `PZ2E` (dGPU) and `PZ3E` read 0,
     with no temperature crossing anything. It was the only such event in an
     hour of logging. The SMC's own power logic, not a sensor threshold.
+  - The trigger, found 2026-11-28 (7.3.4): the SMC loses its read of
+    `TG1D`/`TG1F` ("GPU Digital Die Temperature"). These read 0 normally; for
+    12–23 s they read −125/−128 °C, and in the same second `PZ3T` goes to 100
+    and `PZ2E`/`PZ3E` to 0. The SMC then ramps to ~1900–2050 RPM and returns
+    to 1200 ~30 s after `TG1D` does. 8 of 8 pulses matched. The kernel logs
+    nothing (the read is SMC-side). On a boot **without** the memory-clock
+    mask (`amdgpu.ppfeaturemask=0xfff7bfff`), it came every 1–2.5 min at idle
+    (GPU busy 0 %, 25 W), and the user heard it. Neither the memory-clock
+    switching nor the DPM level is the cause: the errors started with mclk
+    steady, and DPM `low` (sclk 300 MHz, mclk at one level) still gave 3 in
+    6 min. After a power-off boot **with** the mask (`0xfff7bffd`, DPM
+    `auto`): 0 in 10 min, target flat at 1200, GPU 16.6 W. On that masked
+    boot, re-enabling `MEM_MVDD_SCALING`, `MEM_VDDCI_SCALING` or `DPM_UCLK`
+    through `pp_features`, alone or all three, also gave 0 in 10 min each.
+    But a fresh power-off boot unmasked again (17:39) gave 0 in 10 min too,
+    with mclk at 625/750 MHz and 30.5 W. The user had not noticed pulses on
+    the 8 unmasked boots of 2026-11-18..27 either. So the mask is not the
+    cause on its own: the morning's pulses (4 h after boot) needed a second
+    factor. The 2026-11-13 pulses were on masked boots.
+  - The second factor is GPU load (4 h log from 2026-11-28 17:55, unmasked,
+    1 Hz): all 18 `TG1D` losses fell inside two game sessions (GPU busy
+    76–99 %, 52–64 W, die up to 86 °C) or in the 1–3 min after them, and
+    none in the 3 h of idle that followed (die 48–53 °C). Onsets spanned a
+    die temperature of 53–86 °C, so it is recent load, not a threshold.
+    During a loss the SMC ramps to 2000–3100 RPM, and between losses it
+    falls back to 1200 even with the die at 70–80 °C: that is the
+    intermittent fan heard in games. Zones 0–2 and 4–5 stayed at throttle 0,
+    and GPU power was the same with and without a loss (61.6 W at busy
+    > 80 %), so nothing was throttled. Not yet tested: the mask under load.
+    Load is not the only trigger: on 2026-11-30 (unmasked, boot 14:37) the
+    user heard pulses at idle around 15:30, and the 4 h log from 15:36 caught
+    2 losses at idle (15:36 and 15:42, die 51–52 °C, GPU 24 W, no load above
+    36 % in the 5 min before), then none until 19:36 with no game played.
   The SMC reads the GPU die (`TG0D`, equal to amdgpu's edge reading). The
-  packaged t2fanrd globs `card0` only.
+  packaged t2fanrd globs `card0` only, and the GPU is `card1` on iMac20,2.
+- **Taking the fan from the SMC (test prepared 2026-11-30, not yet run).**
+  Upstream T2FanRD (GnomedDev) was archived on 2026-11-16 and points to the
+  sharpenedblade fork, which is the packaged build. The local branch
+  `macsmc-fan-test` in `~/Dev/T2FanRD` merges the GPU-on-any-card branch with
+  sharpenedblade PR #2 (hand the fan back by writing 0 to `fanN_target`,
+  tolerate min/max jitter). In mainline `macsmc-hwmon.c` a target inside
+  [`fan1_min`, `fan1_max`] sets the mode key to manual, 0 sets it back to
+  auto, anything else is `EINVAL`. The question to answer: does the SMC keep
+  the daemon's target while it has lost `TG1D`?
 - **A daemon could not do much better.** `macsmc_hwmon` refuses a target
   outside [`fan1_min`, `fan1_max`] with `-EINVAL`, so 2700 is the ceiling.
   Writes need the unsafe `fan_control=1`, which taints the kernel; patch 9004
