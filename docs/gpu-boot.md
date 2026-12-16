@@ -40,6 +40,15 @@ The layers must execute in this order; each depends on the previous:
 
 5. **DM drop-in**: Installer creates a systemd drop-in so the display manager `After=`/`Wants=` the warmfix service.
 
+## If you go back to tiled 5K: software cursor
+
+Retired on 2026-12-16: the user runs the panel untiled at 3840×2160 (`eDP-1` alone) and sees no artifacts with the hardware cursor. Keep this for a return to tiled 5K.
+
+- **What it was:** `t2-sw-cursor.conf`, installed as `/etc/environment.d/90-t2-sw-cursor.conf` on iMac20,1 and iMac20,2 only (DMI `product_name`). Its one setting line: `MUTTER_DEBUG_DISABLE_HW_CURSORS=1`. mutter tests the value `== "1"`.
+- **Why:** in tiled 5K the hardware cursor drew flickering lines around the pointer, in the tile that holds it. The cause is an OTG underflow on that tile while the memory clock is low under the `ppfeaturemask` mask (see `kernel-7.3-todo.md` item 2; not fixed by the 7003 v2 patches). With a software cursor the lines were gone (iMac20,2, 7.3.3-310.t2, mutter 50.6, 2026-11-13).
+- **Applying it:** `/etc/environment.d` is read by the systemd user-manager generators only when the user manager starts, so a logout alone may not apply it; reboot, or restart the user manager. The gdm greeter reads it too, but gdm-wayland-session's own exec environment wins over variables imported from systemd `--user`, and `/etc/gdm/env.d/*.env` files load last and override PAM env. So a `/etc/gdm/env.d/90-*.env` with `MUTTER_DEBUG_DISABLE_HW_CURSORS=0` beats the environment.d file (this is how the hardware cursor was forced back on during tests).
+- **Restore:** `git show 8b63b4d:t2-sw-cursor.conf` (the last commit that still has the file). Copy it to `/etc/environment.d/90-t2-sw-cursor.conf` and restore the model check in `install.sh` (`iMac20,1|iMac20,2` → `install_file`, else `retire_file`) from the same history.
+
 ## Unit ordering — no udev-settle
 
 No unit may order itself after `systemd-udev-settle.service`. It is deprecated,

@@ -13,7 +13,6 @@
 #                                      (generated from t2-audio-wireplumber.conf.in)
 #   - iMac20,x microphone: gain      → /etc/wireplumber/wireplumber.conf.d/
 #                                      (generated from t2-mic-wireplumber.conf.in)
-#   - iMac20,x: software cursor      → /etc/environment.d/90-t2-sw-cursor.conf
 #   - tuned profiles with [audio]    → /etc/tuned/profiles/<name>/tuned.conf
 #                                      (generated from t2-tuned-hda.conf.in)
 #
@@ -530,20 +529,10 @@ if [[ -n "$t2_audio_pci" ]] && (( ${#lv2_missing[@]} )); then
 fi
 wp_conf t2-mic-wireplumber.conf.in /etc/wireplumber/wireplumber.conf.d/51-t2-mic.conf \
   microphone "+40 dB mono \"${mac_name} Microphone\" source" "$t2_mic_why"
-# Cursor: iMac20,x 5K panels are driven as two tiles on t2 kernels from 7.2.9
-# on, and mutter's hardware cursor flickers there.  Matched on the model, not
-# on the live tiling, so an install from a 7.2.8 boot (one eDP-1) still sets
-# it; there it only costs the hardware cursor.  See t2-sw-cursor.conf.
+# Cursor: the iMac20,x software cursor (MUTTER_DEBUG_DISABLE_HW_CURSORS=1) is
+# retired; an earlier install is cleaned up.  See docs/gpu-boot.md.
 SW_CURSOR_CONF=/etc/environment.d/90-t2-sw-cursor.conf
-case "$mac_model" in
-  iMac20,1|iMac20,2)
-    say "iMac 5K (${mac_model}): software cursor in GNOME (tiled-panel flicker)"
-    install_file "${SRC_DIR}/t2-sw-cursor.conf" "$SW_CURSOR_CONF"
-    ;;
-  *)
-    retire_file "$SW_CURSOR_CONF" "not an iMac20,x 5K panel"
-    ;;
-esac
+retire_file "$SW_CURSOR_CONF" "software cursor retired, see docs/gpu-boot.md"
 # tuned: shadow each stock profile with an [audio] unit, so it stops turning
 # HDMI audio power saving back on.  See t2-tuned-hda.conf.in.  Our own files
 # are not backed up: a backup would only hold an older generated copy.  One
@@ -780,7 +769,7 @@ if (( t2_wp_changed && ! DRY_RUN )); then
   say "  systemctl --user restart wireplumber"
 fi
 if [[ -n "${changed[$SW_CURSOR_CONF]:-}" ]] && (( ! DRY_RUN )); then
-  say "Cursor: takes effect at the next login (log out and back in)"
+  say "Cursor: the hardware cursor comes back at the next login (log out and back in)"
 fi
 
 

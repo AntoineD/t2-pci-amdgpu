@@ -67,7 +67,6 @@ Audio and tuned:
 - Diagnostics: `amdgpu-check.sh` (full health check), `t2-gpu-status.sh` (snapshot), `t2-tuned-audio.sh` (what tuned does to `power_save_controller`). `t2-gpu-dpm.sh` sets the DPM level.
 - `t2-tbt-acpi-patch.py`: patches the live TbtOnPCH table at install time (S3 resume fix); run with `python3`, never installed.
 - `t2fanrd`: the t2linux package's build and unit win when installed, with `t2fanrd-dropin.conf` as a drop-in; otherwise the bundled binary and unit are installed.
-- `t2-sw-cursor.conf`: software cursor on iMac20,x, against the tiled-5K cursor flicker.
 
 ## Testing and verification
 

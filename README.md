@@ -22,7 +22,6 @@ must already be installed.
 | A USB device you plug in does not show up | Keeps the USB hubs awake | [USB devices not appearing](#usb-devices-not-appearing) |
 | iMac speakers: voices muffled or from one side, music hollow | Adds a proper stereo speaker output | [Speakers sound wrong](#speakers-sound-wrong-imac20x) |
 | iMac microphone: others barely hear you, dictation drops words | Adds an amplified microphone input | [Microphone too quiet](#microphone-too-quiet-imac20x) |
-| iMac 5K screen: flickering lines around the mouse pointer | Draws the pointer in software | [Lines around the pointer](#lines-around-the-pointer-imac20x) |
 
 ---
 
@@ -157,22 +156,6 @@ Choose it once as your input. The filter needs two packages, `lv2-swh-plugins` a
 
 ---
 
-## Lines around the pointer (iMac20,x)
-
-**What you see:** with GNOME on a t2 kernel from 7.2.9 on, thin flickering
-lines around the mouse pointer and around what you click, in one half of the
-screen.
-
-**Why:** these kernels drive the 5K panel as two 2560×2880 halves, and the
-graphics card's hardware pointer draws those lines there. Older kernels show
-one 3840×2160 screen at most and are not affected.
-
-**What the fix does:** makes GNOME draw the pointer itself
-(`/etc/environment.d/90-t2-sw-cursor.conf`). It takes effect at your next
-login.
-
----
-
 ## Install
 
 ```bash
@@ -193,7 +176,7 @@ The installer will:
 4. Install scripts to `/usr/local/bin/`, plus the bundled `t2fanrd` binary when the t2linux `t2fanrd` package is not installed
 5. Install `modprobe.d`, `udev`, and `dracut` config files, and only where they
    apply: the Navi 10 feature mask, the stereo speaker and microphone filters,
-   the iMac20,x software cursor and the tuned overrides
+   and the tuned overrides
 6. Create `/etc/t2fand.conf`, or reconcile an existing one (see below), and
    restart a running `t2fanrd` so the change takes effect
 7. Enable `amdgpu-warmfix`, `t2fanrd`, `t2fanrd-resume`, and `applesmc-late` services
@@ -701,7 +684,6 @@ the T2 bridge binding, the `fan1_manual` attribute, or the GPU's PCI node.
 | `t2-audio-wireplumber.conf.in` | `/etc/wireplumber/wireplumber.conf.d/50-t2-stereo-speakers.conf` (generated) | Only on T2 Macs whose speakers are one 4-channel output and that have no t2linux-audio speaker profile (iMac20,x). Adds a stereo "iMac Speakers" output in front of it and gives the card, raw speaker output and headset mic clearer names. See [Speaker output in detail](#speaker-output-in-detail). |
 | `t2-mic-wireplumber.conf.in` | `/etc/wireplumber/wireplumber.conf.d/51-t2-mic.conf` (generated) | Same Macs as the speaker filter. Adds an "iMac Microphone" input that amplifies the raw T2 microphone by 40 dB, with a high-pass and a limiter. See [Microphone input in detail](#microphone-input-in-detail). |
 | `t2-applesmc.conf` | `/etc/modprobe.d/` | Installed only while an installed kernel ships `applesmc`. Blacklists `applesmc`'s automatic load. `applesmc-late.service` loads it explicitly on kernels without `macsmc_acpi`. On 7.3+ kernels `applesmc` hangs for almost two minutes and then fails, so it must not load there. |
-| `t2-sw-cursor.conf` | `/etc/environment.d/90-t2-sw-cursor.conf` | Only on iMac20,1 and iMac20,2. Sets `MUTTER_DEBUG_DISABLE_HW_CURSORS=1`, so GNOME draws the pointer in software. Takes effect at your next login. See [Lines around the pointer](#lines-around-the-pointer-imac20x). |
 | `t2-tuned-hda.conf.in` | `/etc/tuned/profiles/<name>/tuned.conf` (generated) | Only when tuned is installed and the GPU has an HDMI audio function: one per stock profile with an `[audio]` section (`balanced`, `powersave`). Includes the stock profile and stops tuned from turning `snd_hda_intel power_save_controller` back on, which would let the GPU's HDMI audio function runtime-suspend. A same-name profile you wrote, or a generated one whose settings you edited, is left alone, and the installer says whether it still keeps the audio function awake. |
 | `10-amdgpu-warmfix.conf` | `/etc/dracut.conf.d/` | Embeds `amdgpu`, `nvme` and `thunderbolt` in the initramfs via `force_drivers`. Every name must resolve to a real module — `force_drivers` makes a missing one a fatal `dracut -f` error |
 
@@ -721,7 +703,7 @@ the T2 bridge binding, the `fan1_manual` attribute, or the GPU's PCI node.
 - On a boot where the warmfix has to reset the GPU, HDMI/DP audio is lost until the next boot: the reset wipes the GPU's audio function. With the setting above this should no longer happen on Navi 10 iMacs.
 - On first-attempt GPU init failure, the screen may show a horizontal corruption artifact for ~15–20 seconds. The warmfix retries automatically and the driver loads correctly.
 - After such an event, rebooting into macOS may trigger 1–2 crash reports (`remoted` watchdog) and one automatic reboot within the first 5 minutes. macOS then runs normally.
-- On the 7.2.8 t2 kernel the 5K panel is one `eDP-1` that tops out at 3840×2160. The 7.2.9 and later kernels drive it at 5120×2880 as two tiles. The 7.2.9-310.t2 and 7.2.15-310.t2 builds have an iMac quirk table (`imac5k_table`) with no terminator. The fc43 build of 7.2.9 oopsed the GPU probe on every boot, and the fc44 build booted only by luck. `amdgpu-check.sh` flags any installed kernel with the broken table, so avoid those builds. 7.3.3-310.t2 has the table intact, and 7.3.3 or later is fine. In tiled mode the hardware pointer draws flickering lines; the installer's software-cursor setting removes them (see [Lines around the pointer](#lines-around-the-pointer-imac20x)).
+- On the 7.2.8 t2 kernel the 5K panel is one `eDP-1` that tops out at 3840×2160. The 7.2.9 and later kernels drive it at 5120×2880 as two tiles. The 7.2.9-310.t2 and 7.2.15-310.t2 builds have an iMac quirk table (`imac5k_table`) with no terminator. The fc43 build of 7.2.9 oopsed the GPU probe on every boot, and the fc44 build booted only by luck. `amdgpu-check.sh` flags any installed kernel with the broken table, so avoid those builds. 7.3.3-310.t2 has the table intact, and 7.3.3 or later is fine. In tiled mode the hardware pointer draws flickering lines; the software cursor the installer once set is retired, and [docs/gpu-boot.md](docs/gpu-boot.md) says how to bring it back.
 - In tiled 5K mode (7.2.9 and later, seen on iMac20,2) the kernel logs `dpcd_set_link_settings … failed` and `enabling link 1 failed: 15` at boot and at resume. Nothing has broken because of it so far. You may also see tearing at the seam between the two halves when things move, and a slight colour difference between the halves. The shutdown splash is drawn whole in each half.
 - On 7.3+ kernels the SMC's clock is the system clock (`rtc_macsmc`), and it runs about 5 s per day fast. chrony's `rtcsync` does not correct it: on x86 the kernel writes the CMOS chip, not `rtc0`. `sudo hwclock --systohc` sets it right, but the error builds up again (21 minutes fast on 2026-11-13, 90 s on 2026-12-01). About 19 s into each boot chrony then steps the clock back by that much. Programs that wait on the wall clock can stall for as long as the step: the Portmaster firewall (2.2.9) drops all traffic until the clock catches up. A fix that keeps the RTC right is being tested.
 
