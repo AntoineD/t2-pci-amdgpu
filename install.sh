@@ -225,7 +225,24 @@ if (( GDM_MONITORS )); then
     err "--gdm-monitors: ${GDM_MON_DST} is a symlink; remove it first"
     exit 1
   fi
+  # Snapshot the layout now, read with the user's own rights: the install runs
+  # much later, and the user could swap a symlink in for the file meanwhile.
+  gdm_snap="$(mktemp -t t2-gdm-monitors.XXXXXX)"
+  trap 'rm -f -- "${gdm_snap:-}"' EXIT
+  if (( EUID == 0 )); then
+    runuser -u "$gdm_user" -- cat -- "$gdm_mon_src" > "$gdm_snap" || gdm_snap_fail=1
+  else
+    cat -- "$gdm_mon_src" > "$gdm_snap" || gdm_snap_fail=1
+  fi
+  if (( ${gdm_snap_fail:-0} )) || [[ ! -s "$gdm_snap" ]]; then
+    err "--gdm-monitors: cannot read ${gdm_mon_src} as ${gdm_user}"
+    exit 1
+  fi
   gdm_home="$(getent passwd gdm | cut -d: -f6 || true)"
+  if [[ -n "$gdm_home" && -L "${gdm_home}/.config" ]]; then
+    err "--gdm-monitors: ${gdm_home}/.config is a symlink; remove it first"
+    exit 1
+  fi
 fi
 (( DRY_RUN )) && say "=== DRY RUN — no changes will be made ==="
 say "AMDGPU warmfix installation — source: ${SRC_DIR}"
@@ -585,15 +602,11 @@ if (( GDM_MONITORS )); then
     if (( ! DRY_RUN )) && [[ ! -d "${gdm_home}/.config" ]]; then
       install -d -o gdm -g gdm -m 0700 -- "${gdm_home}/.config"
     fi
-    install_file "$gdm_mon_src" "$GDM_MON_DST"
+    install_file "$gdm_snap" "$GDM_MON_DST" 0644
     # Only a file this run wrote is ours to remove later; an identical one that
     # was already there keeps whatever record it had (none: the user's own).
     if (( ! DRY_RUN )) && [[ -n "${changed[$GDM_MON_DST]:-}" ]]; then
-      if [[ -L "$GDM_MON_DST" ]]; then
-        err "--gdm-monitors: ${GDM_MON_DST} is a symlink; not touching it"
-        exit 1
-      fi
-      chown gdm:gdm -- "$GDM_MON_DST"
+      chown -h gdm:gdm -- "$GDM_MON_DST"
       if command -v restorecon >/dev/null 2>&1; then restorecon -- "$GDM_MON_DST" >/dev/null 2>&1 || true; fi
       mkdir -p -- "$STATE_DIR"
       sha256sum -- "$GDM_MON_DST" | cut -d' ' -f1 > "$GDM_MON_RECORD"
