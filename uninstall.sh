@@ -230,6 +230,21 @@ for d in "${TUNED_ETC_DIR}"/*/; do
   if (( removed_here && ! DRY_RUN )); then rmdir --ignore-fail-on-non-empty -- "$d"; fi
 done
 (( tuned_removed )) && tuned_reload
+# gdm login-screen layout copied by install.sh --gdm-monitors: ours only while
+# it still matches the recorded checksum.
+GDM_MON=/var/lib/gdm/.config/monitors.xml
+GDM_MON_RECORD=/var/lib/t2-pci-amdgpu/gdm-monitors.sha256
+if [[ -f "$GDM_MON_RECORD" ]]; then
+  if [[ ! -e "$GDM_MON" ]]; then
+    remove_file "$GDM_MON_RECORD"
+  elif [[ "$(sha256sum -- "$GDM_MON" | cut -d' ' -f1)" == "$(tr -d '[:space:]' < "$GDM_MON_RECORD")" ]]; then
+    remove_file "$GDM_MON"
+    remove_file "$GDM_MON_RECORD"
+  else
+    warn "Keeping ${GDM_MON}: it changed since install.sh --gdm-monitors wrote it"
+    remove_file "$GDM_MON_RECORD"
+  fi
+fi
 offer_restore "/etc/dracut.conf.d/10-amdgpu-warmfix.conf"
 offer_restore "/etc/dracut.conf.d/20-amdgpu-t2-cmdline.conf"
 

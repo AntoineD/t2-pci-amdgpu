@@ -16,7 +16,7 @@
 #   - tuned profiles with [audio]    → /etc/tuned/profiles/<name>/tuned.conf
 #                                      (generated from t2-tuned-hda.conf.in)
 #
-# Usage: sudo ./install.sh [--dry-run] [--force-fan-conf] [--disable-wifi]
+# Usage: sudo ./install.sh [--dry-run] [--force-fan-conf] [--disable-wifi] [--gdm-monitors]
 #
 #   --dry-run          Show what would be installed without making changes
 #   --force-fan-conf   Overwrite /etc/t2fand.conf with the shipped default even
@@ -25,6 +25,12 @@
 #                      boot (99-t2-wifi-off.rules) and blacklist brcmfmac
 #                      (t2-wifi-off.conf); saves 1 s on every suspend and 1 s
 #                      on every resume.  Only for machines that do not use Wi-Fi.
+#   --gdm-monitors     Copy the display layout of the invoking user ($SUDO_USER,
+#                      ~/.config/monitors.xml) to the gdm login screen
+#                      (/var/lib/gdm/.config/monitors.xml).  One-shot: not
+#                      remembered, so re-run it after changing resolution or
+#                      scale in Settings.  Typical use: 3840x2160 untiled on the
+#                      iMac 5K, so the greeter matches the session.
 #
 set -Eeuo pipefail
 shopt -s nullglob
@@ -32,11 +38,13 @@ shopt -s nullglob
 DRY_RUN=0
 FORCE_FAN_CONF=0
 DISABLE_WIFI=0
+GDM_MONITORS=0
 while (( $# )); do
   case "$1" in
     --dry-run)        DRY_RUN=1 ;;
     --force-fan-conf) FORCE_FAN_CONF=1 ;;
     --disable-wifi)   DISABLE_WIFI=1 ;;
+    --gdm-monitors)   GDM_MONITORS=1 ;;
     # say/warn/err are not defined yet at this point in the file.
     *) printf "\033[1;31m[✗]\033[0m Unknown option: %s\n" "$1" >&2; exit 1 ;;
   esac
@@ -190,6 +198,27 @@ source "${SRC_DIR}/t2-tuned.bash"
 
 require_root
 check_deps
+
+# --gdm-monitors: resolve and check the source layout before any system change.
+GDM_MON_DST=/var/lib/gdm/.config/monitors.xml
+GDM_MON_RECORD="${STATE_DIR}/gdm-monitors.sha256"
+gdm_mon_src="" gdm_home=""
+if (( GDM_MONITORS )); then
+  gdm_user="${SUDO_USER:-}"
+  # A dry run as a plain user previews with that user's own layout.
+  if [[ -z "$gdm_user" ]] && (( DRY_RUN && EUID != 0 )); then gdm_user="${USER:-$(id -un)}"; fi
+  if [[ -z "$gdm_user" || "$gdm_user" == root ]]; then
+    err "--gdm-monitors copies the layout of the user who ran sudo; run it as: sudo ./install.sh --gdm-monitors"
+    exit 1
+  fi
+  src_home="$(getent passwd "$gdm_user" | cut -d: -f6)"
+  gdm_mon_src="${src_home}/.config/monitors.xml"
+  if [[ -z "$src_home" || ! -s "$gdm_mon_src" ]]; then
+    err "--gdm-monitors: no display layout at ${gdm_mon_src:-<home of $gdm_user>}; set it in Settings > Displays first"
+    exit 1
+  fi
+  gdm_home="$(getent passwd gdm | cut -d: -f6)"
+fi
 (( DRY_RUN )) && say "=== DRY RUN — no changes will be made ==="
 say "AMDGPU warmfix installation — source: ${SRC_DIR}"
 
@@ -537,6 +566,34 @@ wp_conf t2-mic-wireplumber.conf.in /etc/wireplumber/wireplumber.conf.d/51-t2-mic
 # retired; an earlier install is cleaned up.  See docs/gpu-boot.md.
 SW_CURSOR_CONF=/etc/environment.d/90-t2-sw-cursor.conf
 retire_file "$SW_CURSOR_CONF" "software cursor retired, see docs/gpu-boot.md"
+# gdm greeter layout (--gdm-monitors, one-shot).  The greeter reads its own
+# monitors.xml, so a layout picked in Settings does not reach the login screen.
+if (( GDM_MONITORS )); then
+  if [[ -z "$gdm_home" || ! -d "$gdm_home" ]]; then
+    warn "--gdm-monitors: no gdm user or home directory, skipping (not a gdm system)"
+  else
+    gdm_conn="$(sed -n 's|.*<connector>\(.*\)</connector>.*|\1|p' "$gdm_mon_src" | head -n1)"
+    gdm_w="$(sed -n 's|.*<width>\([0-9]*\)</width>.*|\1|p' "$gdm_mon_src" | head -n1)"
+    gdm_h="$(sed -n 's|.*<height>\([0-9]*\)</height>.*|\1|p' "$gdm_mon_src" | head -n1)"
+    gdm_sc="$(sed -n 's|.*<scale>\(.*\)</scale>.*|\1|p' "$gdm_mon_src" | head -n1)"
+    gdm_desc="$gdm_mon_src"
+    if [[ -n "$gdm_conn" && -n "$gdm_w" && -n "$gdm_h" ]]; then
+      gdm_desc+=" (${gdm_conn} ${gdm_w}x${gdm_h}${gdm_sc:+, scale ${gdm_sc}})"
+    fi
+    say "Login screen layout: copying ${gdm_desc} → ${GDM_MON_DST}"
+    gdm_dir="${gdm_home}/.config"
+    if (( ! DRY_RUN )) && [[ ! -d "$gdm_dir" ]]; then
+      install -d -o gdm -g gdm -m 0700 -- "$gdm_dir"
+    fi
+    install_file "$gdm_mon_src" "$GDM_MON_DST"
+    if (( ! DRY_RUN )) && [[ -f "$GDM_MON_DST" ]]; then
+      chown gdm:gdm -- "$GDM_MON_DST"
+      if command -v restorecon >/dev/null 2>&1; then restorecon -- "$GDM_MON_DST" >/dev/null 2>&1 || true; fi
+      mkdir -p -- "$STATE_DIR"
+      sha256sum -- "$GDM_MON_DST" | cut -d' ' -f1 > "$GDM_MON_RECORD"
+    fi
+  fi
+fi
 # tuned: shadow each stock profile with an [audio] unit, so it stops turning
 # HDMI audio power saving back on.  See t2-tuned-hda.conf.in.  Our own files
 # are not backed up: a backup would only hold an older generated copy.  One
@@ -774,6 +831,9 @@ if (( t2_wp_changed && ! DRY_RUN )); then
 fi
 if [[ -n "${changed[$SW_CURSOR_CONF]:-}" ]] && (( ! DRY_RUN )); then
   say "Cursor: the hardware cursor comes back at the next login (log out and back in)"
+fi
+if [[ -n "${changed[$GDM_MON_DST]:-}" ]] && (( ! DRY_RUN )); then
+  say "Login screen: takes effect the next time gdm starts (reboot)"
 fi
 
 
