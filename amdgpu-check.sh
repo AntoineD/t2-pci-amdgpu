@@ -291,6 +291,14 @@ fan_line() {
 }
 echo
 say "Fan:"
+# An older kernel that ships applesmc needs the pieces install.sh withdrew.
+if mapfile -t smc_kernels < <("$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" applesmc-kernels 2>/dev/null) \
+   && (( ${#smc_kernels[@]} )); then
+  if [[ ! -e /etc/modprobe.d/t2-applesmc.conf ]] \
+     || [[ "$(systemctl show -p LoadState --value applesmc-late.service 2>/dev/null)" == not-found ]]; then
+    warn "kernel(s) ${smc_kernels[*]} ship applesmc but t2-applesmc.conf / applesmc-late.service are not installed — re-run install.sh"
+  fi
+fi
 fan_active=$(systemctl is-active t2fanrd.service 2>/dev/null)
 fan_exec=$(systemctl show -p ExecStart --value t2fanrd.service 2>/dev/null | sed -n 's/.*path=\([^ ;]*\).*/\1/p')
 if "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" macsmc; then

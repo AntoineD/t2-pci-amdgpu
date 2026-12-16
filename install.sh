@@ -210,13 +210,22 @@ if (( GDM_MONITORS )); then
     err "--gdm-monitors copies the layout of the user who ran sudo; run it as: sudo ./install.sh --gdm-monitors"
     exit 1
   fi
-  src_home="$(getent passwd "$gdm_user" | cut -d: -f6)"
-  gdm_mon_src="${src_home}/.config/monitors.xml"
+  src_home="$(getent passwd "$gdm_user" | cut -d: -f6 || true)"
+  gdm_mon_src=""; [[ -z "$src_home" ]] || gdm_mon_src="${src_home}/.config/monitors.xml"
   if [[ -z "$src_home" || ! -s "$gdm_mon_src" ]]; then
     err "--gdm-monitors: no display layout at ${gdm_mon_src:-<home of $gdm_user>}; set it in Settings > Displays first"
     exit 1
   fi
-  gdm_home="$(getent passwd gdm | cut -d: -f6)"
+  # A symlink or a file someone else owns could hand gdm any file's contents.
+  if [[ -L "$gdm_mon_src" || ! -f "$gdm_mon_src" || "$(stat -c %U -- "$gdm_mon_src")" != "$gdm_user" ]]; then
+    err "--gdm-monitors: ${gdm_mon_src} must be a regular file owned by ${gdm_user} (not a symlink)"
+    exit 1
+  fi
+  if [[ -L "$GDM_MON_DST" ]]; then
+    err "--gdm-monitors: ${GDM_MON_DST} is a symlink; remove it first"
+    exit 1
+  fi
+  gdm_home="$(getent passwd gdm | cut -d: -f6 || true)"
 fi
 (( DRY_RUN )) && say "=== DRY RUN — no changes will be made ==="
 say "AMDGPU warmfix installation — source: ${SRC_DIR}"
@@ -577,7 +586,13 @@ if (( GDM_MONITORS )); then
       install -d -o gdm -g gdm -m 0700 -- "${gdm_home}/.config"
     fi
     install_file "$gdm_mon_src" "$GDM_MON_DST"
-    if (( ! DRY_RUN )); then
+    # Only a file this run wrote is ours to remove later; an identical one that
+    # was already there keeps whatever record it had (none: the user's own).
+    if (( ! DRY_RUN )) && [[ -n "${changed[$GDM_MON_DST]:-}" ]]; then
+      if [[ -L "$GDM_MON_DST" ]]; then
+        err "--gdm-monitors: ${GDM_MON_DST} is a symlink; not touching it"
+        exit 1
+      fi
       chown gdm:gdm -- "$GDM_MON_DST"
       if command -v restorecon >/dev/null 2>&1; then restorecon -- "$GDM_MON_DST" >/dev/null 2>&1 || true; fi
       mkdir -p -- "$STATE_DIR"

@@ -140,6 +140,8 @@ no `fan1_output`.
   Once none does (7.3.8 and later only), it disables and retires both, and
   `t2-unit-state.sh` reports `applesmc-late` as absent, not missing.
   `t2fanrd`'s `After=applesmc-late.service` is harmless without the unit.
+  After installing an older kernel that ships applesmc, re-run `install.sh`;
+  `amdgpu-check.sh` warns until then.
 - **The SMC's own curve drives the fan, and t2fanrd skips itself** (same
   check; the package drop-in needs `+`, because `ProtectKernelModules=` hides
   `/usr/lib/modules` from the sandbox). Measured 2026-11-13 on iMac20,2, 1 Hz:
