@@ -180,6 +180,7 @@ The installer will:
 6. Create `/etc/t2fand.conf`, or reconcile an existing one (see below), and
    restart a running `t2fanrd` so the change takes effect
 7. Enable `amdgpu-warmfix`, `t2fanrd`, `t2fanrd-resume`, and `applesmc-late` services
+   (`applesmc-late` only while an installed kernel ships applesmc)
    (on 7.3+ kernels `t2fanrd` and `applesmc-late` skip themselves at start)
 8. Create a display manager drop-in so the DM starts after warmfix
 9. End with an "Action required" list of only the steps this system still

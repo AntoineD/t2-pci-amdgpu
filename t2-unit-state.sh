@@ -4,10 +4,14 @@
 # Shared by amdgpu-check.sh and t2-gpu-status.sh so the unit list and the
 # oneshot logic live in one place.
 #
-# Usage: t2-unit-state.sh [UNIT...]   (default: every unit install.sh enables)
+# Usage: t2-unit-state.sh [UNIT...]   (default: every unit install.sh enables here)
 set -Eeuo pipefail
 
-T2_UNITS=(amdgpu-warmfix.service applesmc-late.service t2fanrd.service t2fanrd-resume.service)
+T2_UNITS=(amdgpu-warmfix.service t2fanrd.service t2fanrd-resume.service)
+# install.sh retires applesmc-late when no installed kernel ships applesmc.
+if "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" applesmc-kernels >/dev/null; then
+  T2_UNITS=("${T2_UNITS[0]}" applesmc-late.service "${T2_UNITS[@]:1}")
+fi
 (( $# )) || set -- "${T2_UNITS[@]}"
 
 # A oneshot without RemainAfterExit= reads "inactive" both before it has run
@@ -38,12 +42,6 @@ for svc; do
     esac
   done < <(systemctl show -p LoadState,ActiveState,Type,Result "$svc" 2>/dev/null || true)
   if [[ -z "$load" || "$load" == not-found ]]; then
-    # install.sh retires applesmc-late when no installed kernel ships applesmc.
-    if [[ "$svc" == applesmc-late.service ]] \
-       && ! "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" applesmc-kernels >/dev/null; then
-      printf "%-24s %s\n" "$svc" "absent (no installed kernel ships applesmc)"
-      continue
-    fi
     printf "%-24s enabled=%-9s active=%s\n" "$svc" "not-found" "not-found"
     continue
   fi

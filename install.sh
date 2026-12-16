@@ -158,6 +158,12 @@ enable_service() {
   fi
 }
 
+disable_service() {
+  local unit="$1"
+  if (( DRY_RUN )); then say "Would disable: $unit"; return 0; fi
+  systemctl disable --now "$unit" 2>/dev/null || true
+}
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -321,25 +327,23 @@ t2fanrd_pkg=0
 # applesmc-late.service and t2-applesmc.conf matter only while an installed
 # kernel ships applesmc.ko (t2 kernels up to 7.3.7; macsmc replaces it from
 # 7.3.8).  Judged on every installed kernel, not just the running one.
+have_applesmc=0
 if applesmc_kernels="$("${SRC_DIR}/t2-facts.sh" applesmc-kernels)"; then
   have_applesmc=1
   say "Installed kernels with applesmc: $(tr '\n' ' ' <<<"$applesmc_kernels")"
-else
-  have_applesmc=0
 fi
 for f in "${SRC_DIR}"/*.service; do
-  if (( ! have_applesmc )) && [[ "$(basename "$f")" == applesmc-late.service ]]; then continue; fi
-  if (( t2fanrd_pkg )) && [[ "$(basename "$f")" == t2fanrd.service ]]; then continue; fi
-  install_file "$f" "${UNIT_DIR}/$(basename "$f")"
+  b="${f##*/}"
+  case "$b" in
+    applesmc-late.service) (( have_applesmc )) || continue ;;
+    t2fanrd.service) (( ! t2fanrd_pkg )) || continue ;;
+  esac
+  install_file "$f" "${UNIT_DIR}/$b"
 done
 if (( ! have_applesmc )); then
   say "No installed kernel ships applesmc: not installing applesmc-late.service or t2-applesmc.conf, retiring any earlier copy"
   if [[ -e "${UNIT_DIR}/applesmc-late.service" ]]; then
-    if (( DRY_RUN )); then
-      say "Would disable: applesmc-late.service"
-    else
-      systemctl disable --now applesmc-late.service 2>/dev/null || true
-    fi
+    disable_service applesmc-late.service
     retire_file "${UNIT_DIR}/applesmc-late.service" "no installed kernel ships applesmc"
   fi
 fi
@@ -710,10 +714,10 @@ fi
 # ---------------------------------------------------------------------------
 if ! (( DRY_RUN )); then systemctl daemon-reload; fi
 enable_service "amdgpu-warmfix.service"
-# Enabled on every kernel: on one with macsmc_acpi they skip themselves at
-# start (ExecCondition=), and the same install still serves an older kernel
-# left in the boot menu.  applesmc-late only while an installed kernel ships
-# applesmc (see section 4).
+# The t2fanrd units are enabled on every kernel: on one with macsmc_acpi they
+# skip themselves at start (ExecCondition=), and the same install still serves
+# an older kernel left in the boot menu.  applesmc-late is enabled only while
+# an installed kernel ships applesmc (see section 4).
 enable_service "t2fanrd.service"
 enable_service "t2fanrd-resume.service"
 if (( have_applesmc )); then

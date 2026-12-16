@@ -277,7 +277,8 @@ fi
 # --- Fan ----------------------------------------------------------------------
 # Two set-ups, chosen by the running kernel:
 # - With macsmc_acpi (t2 kernels from 7.3 on), the SMC's own curve drives the
-#   fan, and t2fanrd and applesmc-late skip themselves (ExecCondition=).
+#   fan, and t2fanrd and (where installed) applesmc-late skip themselves
+#   (ExecCondition=).
 #   applesmc must stay unloaded: it competes with macsmc for the SMC.
 # - Otherwise applesmc + t2fanrd.  A dead or restart-looping t2fanrd leaves the
 #   fan to the SMC, which on those kernels ran it loud at idle.  is-active
