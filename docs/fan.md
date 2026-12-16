@@ -134,7 +134,12 @@ no `fan1_output`.
   kernel. `applesmc-late` loads it explicitly, behind
   `ExecCondition=/bin/sh -c '! modinfo -n macsmc_acpi …'`. The check reads the
   running kernel's modules, not what is bound: macsmc_acpi may not have loaded
-  yet when the unit starts.
+  yet when the unit starts. `install.sh` installs `t2-applesmc.conf` and
+  `applesmc-late.service` only while some *installed* kernel ships `applesmc.ko`
+  (`t2-facts.sh applesmc-kernels`, read from each `/lib/modules/*/modules.dep`).
+  Once none does (7.3.8 and later only), it disables and retires both, and
+  `t2-unit-state.sh` reports `applesmc-late` as absent, not missing.
+  `t2fanrd`'s `After=applesmc-late.service` is harmless without the unit.
 - **The SMC's own curve drives the fan, and t2fanrd skips itself** (same
   check; the package drop-in needs `+`, because `ProtectKernelModules=` hides
   `/usr/lib/modules` from the sandbox). Measured 2026-11-13 on iMac20,2, 1 Hz:

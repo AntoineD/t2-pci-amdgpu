@@ -38,6 +38,12 @@ for svc; do
     esac
   done < <(systemctl show -p LoadState,ActiveState,Type,Result "$svc" 2>/dev/null || true)
   if [[ -z "$load" || "$load" == not-found ]]; then
+    # install.sh retires applesmc-late when no installed kernel ships applesmc.
+    if [[ "$svc" == applesmc-late.service ]] \
+       && ! "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" applesmc-kernels >/dev/null; then
+      printf "%-24s %s\n" "$svc" "absent (no installed kernel ships applesmc)"
+      continue
+    fi
     printf "%-24s enabled=%-9s active=%s\n" "$svc" "not-found" "not-found"
     continue
   fi

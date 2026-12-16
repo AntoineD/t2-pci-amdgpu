@@ -8,6 +8,12 @@
 #        t2-facts.sh mic-lv2-missing
 #          print the packages whose LV2 file the mic filter needs and that is
 #          absent, one per line (nothing when all are present)
+#        t2-facts.sh applesmc-kernels [MODULES_ROOT]
+#          print the installed kernels that ship the applesmc module, one per
+#          line; exit 0 when there is any, 1 when none.  A kernel counts when
+#          its module tree is real (modules.dep exists), so a /lib/modules
+#          directory left behind by a package removal is ignored.  MODULES_ROOT
+#          (default $T2_MODULES_ROOT, else /lib/modules) allows a test tree.
 #        t2-facts.sh macsmc
 #          exit 0 when the running kernel ships macsmc_acpi (the SMC's own curve
 #          then drives the fan).  The units keep their own inline ExecCondition=.
@@ -35,11 +41,23 @@ case "${1:-}" in
       [[ -e "$f" ]] || echo "${T2_MIC_LV2[$f]}"
     done | sort
     ;;
+  applesmc-kernels)
+    root="${2:-${T2_MODULES_ROOT:-/lib/modules}}"
+    found=1
+    for d in "$root"/*/; do
+      [[ -f "${d}modules.dep" ]] || continue
+      if grep -qE '(^|/)applesmc\.ko(\.[a-z0-9]+)?:' "${d}modules.dep"; then
+        basename "$d"
+        found=0
+      fi
+    done
+    exit "$found"
+    ;;
   macsmc)
     modinfo -n macsmc_acpi &>/dev/null
     ;;
   *)
-    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,/^set /p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac

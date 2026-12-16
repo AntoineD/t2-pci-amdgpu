@@ -319,10 +319,31 @@ say "Installing service units"
 T2FANRD_DROPIN="${UNIT_DIR}/t2fanrd.service.d/10-t2-pci-amdgpu.conf"
 t2fanrd_pkg=0
 [[ -x /usr/bin/t2fanrd && -f /usr/lib/systemd/system/t2fanrd.service ]] && t2fanrd_pkg=1
+# applesmc-late.service and t2-applesmc.conf matter only while an installed
+# kernel ships applesmc.ko (t2 kernels up to 7.3.7; macsmc replaces it from
+# 7.3.8).  Judged on every installed kernel, not just the running one.
+if applesmc_kernels="$("${SRC_DIR}/t2-facts.sh" applesmc-kernels)"; then
+  have_applesmc=1
+  say "Installed kernels with applesmc: $(tr '\n' ' ' <<<"$applesmc_kernels")"
+else
+  have_applesmc=0
+fi
 for f in "${SRC_DIR}"/*.service; do
+  if (( ! have_applesmc )) && [[ "$(basename "$f")" == applesmc-late.service ]]; then continue; fi
   if (( t2fanrd_pkg )) && [[ "$(basename "$f")" == t2fanrd.service ]]; then continue; fi
   install_file "$f" "${UNIT_DIR}/$(basename "$f")"
 done
+if (( ! have_applesmc )); then
+  say "No installed kernel ships applesmc: not installing applesmc-late.service or t2-applesmc.conf, retiring any earlier copy"
+  if [[ -e "${UNIT_DIR}/applesmc-late.service" ]]; then
+    if (( DRY_RUN )); then
+      say "Would disable: applesmc-late.service"
+    else
+      systemctl disable --now applesmc-late.service 2>/dev/null || true
+    fi
+    retire_file "${UNIT_DIR}/applesmc-late.service" "no installed kernel ships applesmc"
+  fi
+fi
 if (( t2fanrd_pkg )); then
   say "t2fanrd: using the packaged /usr/bin/t2fanrd and its unit"
   retire_file "${UNIT_DIR}/t2fanrd.service" "would hide the package's unit"
@@ -401,7 +422,12 @@ install_file "${SRC_DIR}/amdgpu.conf"               "/etc/modprobe.d/amdgpu.conf
 # 7.3 on), where it hangs its loader for ~107 s.  applesmc-late.service loads
 # it on the kernels that need it.  See t2-applesmc.conf.
 APPLESMC_CONF=/etc/modprobe.d/t2-applesmc.conf
-install_file "${SRC_DIR}/t2-applesmc.conf"          "$APPLESMC_CONF"
+if (( have_applesmc )); then
+  install_file "${SRC_DIR}/t2-applesmc.conf"        "$APPLESMC_CONF"
+else
+  # Not an initramfs input (applesmc loads from the real root), so no dracut step.
+  retire_file "$APPLESMC_CONF" "no installed kernel ships applesmc"
+fi
 # Navi 10 iMac20,x boards: keep memory-clock DPM out of the SMU's init request,
 # which their SMU hangs on (see amdgpu-navi10-imac.conf).  Matched on the exact
 # device and Apple subsystem IDs: other T2 GPUs keep full memory-clock DPM.
@@ -695,15 +721,18 @@ fi
 # ---------------------------------------------------------------------------
 if ! (( DRY_RUN )); then systemctl daemon-reload; fi
 enable_service "amdgpu-warmfix.service"
-# Enabled on every kernel: on one with macsmc_acpi both skip themselves at
+# Enabled on every kernel: on one with macsmc_acpi they skip themselves at
 # start (ExecCondition=), and the same install still serves an older kernel
-# left in the boot menu.
+# left in the boot menu.  applesmc-late only while an installed kernel ships
+# applesmc (see section 4).
 enable_service "t2fanrd.service"
 enable_service "t2fanrd-resume.service"
-enable_service "applesmc-late.service"
+if (( have_applesmc )); then
+  enable_service "applesmc-late.service"
+fi
 if "${SRC_DIR}/t2-facts.sh" macsmc; then
   say "Fan: $(uname -r) drives the SMC with macsmc — the SMC's own curve runs the fan;"
-  say "  t2fanrd and applesmc-late skip themselves on this kernel"
+  say "  t2fanrd (and applesmc-late, where installed) skip themselves on this kernel"
 fi
 
 # t2fanrd reads /etc/t2fand.conf and its unit file only at start, so a running
@@ -908,6 +937,10 @@ done
 # booted with yet — from this run or an earlier one.
 boot_time="$(awk '/^btime/ {print $2}' /proc/stat)"
 reboot_why=()
+# A retired t2-applesmc.conf needs no reboot step: it is gone, and a dry run's
+# "would retire" must not show as a change since boot.
+applesmc_conf_boot=()
+(( ! have_applesmc )) || applesmc_conf_boot=("$APPLESMC_CONF")
 for f in "$ACPI_IMG" \
          "${BIN_DIR}/amdgpu-pci-reset-load.sh" \
          "${UNIT_DIR}/amdgpu-warmfix.service" \
@@ -915,7 +948,7 @@ for f in "$ACPI_IMG" \
          /etc/udev/rules.d/99-amdgpu-t2.rules \
          /etc/udev/rules.d/99-t2-usb.rules \
          /etc/udev/rules.d/99-t2-wifi-off.rules \
-         "$APPLESMC_CONF" \
+         "${applesmc_conf_boot[@]}" \
          "${initramfs_inputs[@]}"; do
   if (( $(mtime "$f") > boot_time )); then reboot_why+=("$f (changed since boot)"); fi
 done
