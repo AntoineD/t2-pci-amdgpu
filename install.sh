@@ -202,7 +202,6 @@ check_deps
 # --gdm-monitors: resolve and check the source layout before any system change.
 GDM_MON_DST=/var/lib/gdm/.config/monitors.xml
 GDM_MON_RECORD="${STATE_DIR}/gdm-monitors.sha256"
-gdm_mon_src="" gdm_home=""
 if (( GDM_MONITORS )); then
   gdm_user="${SUDO_USER:-}"
   # A dry run as a plain user previews with that user's own layout.
@@ -572,21 +571,13 @@ if (( GDM_MONITORS )); then
   if [[ -z "$gdm_home" || ! -d "$gdm_home" ]]; then
     warn "--gdm-monitors: no gdm user or home directory, skipping (not a gdm system)"
   else
-    gdm_conn="$(sed -n 's|.*<connector>\(.*\)</connector>.*|\1|p' "$gdm_mon_src" | head -n1)"
-    gdm_w="$(sed -n 's|.*<width>\([0-9]*\)</width>.*|\1|p' "$gdm_mon_src" | head -n1)"
-    gdm_h="$(sed -n 's|.*<height>\([0-9]*\)</height>.*|\1|p' "$gdm_mon_src" | head -n1)"
-    gdm_sc="$(sed -n 's|.*<scale>\(.*\)</scale>.*|\1|p' "$gdm_mon_src" | head -n1)"
-    gdm_desc="$gdm_mon_src"
-    if [[ -n "$gdm_conn" && -n "$gdm_w" && -n "$gdm_h" ]]; then
-      gdm_desc+=" (${gdm_conn} ${gdm_w}x${gdm_h}${gdm_sc:+, scale ${gdm_sc}})"
-    fi
-    say "Login screen layout: copying ${gdm_desc} → ${GDM_MON_DST}"
-    gdm_dir="${gdm_home}/.config"
-    if (( ! DRY_RUN )) && [[ ! -d "$gdm_dir" ]]; then
-      install -d -o gdm -g gdm -m 0700 -- "$gdm_dir"
+    say "Login screen layout: copying ${gdm_mon_src} → ${GDM_MON_DST}"
+    # Create gdm's .config only when missing; an existing one keeps its owner and mode.
+    if (( ! DRY_RUN )) && [[ ! -d "${gdm_home}/.config" ]]; then
+      install -d -o gdm -g gdm -m 0700 -- "${gdm_home}/.config"
     fi
     install_file "$gdm_mon_src" "$GDM_MON_DST"
-    if (( ! DRY_RUN )) && [[ -f "$GDM_MON_DST" ]]; then
+    if (( ! DRY_RUN )); then
       chown gdm:gdm -- "$GDM_MON_DST"
       if command -v restorecon >/dev/null 2>&1; then restorecon -- "$GDM_MON_DST" >/dev/null 2>&1 || true; fi
       mkdir -p -- "$STATE_DIR"

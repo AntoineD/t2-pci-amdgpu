@@ -42,6 +42,9 @@ source "${SRC_DIR}/t2-grub-common.bash" || { err "Missing ${SRC_DIR}/t2-grub-com
 source "${SRC_DIR}/t2-tuned.bash" || { err "Missing ${SRC_DIR}/t2-tuned.bash"; exit 1; }
 
 ACPI_IMG="/boot/${ACPI_IMG_NAME}"
+STATE_DIR=/var/lib/t2-pci-amdgpu
+GDM_MON=/var/lib/gdm/.config/monitors.xml
+GDM_MON_RECORD="${STATE_DIR}/gdm-monitors.sha256"
 
 removed_any=0
 remove_file() {
@@ -232,18 +235,15 @@ done
 (( tuned_removed )) && tuned_reload
 # gdm login-screen layout copied by install.sh --gdm-monitors: ours only while
 # it still matches the recorded checksum.
-GDM_MON=/var/lib/gdm/.config/monitors.xml
-GDM_MON_RECORD=/var/lib/t2-pci-amdgpu/gdm-monitors.sha256
 if [[ -f "$GDM_MON_RECORD" ]]; then
-  if [[ ! -e "$GDM_MON" ]]; then
-    remove_file "$GDM_MON_RECORD"
-  elif [[ "$(sha256sum -- "$GDM_MON" | cut -d' ' -f1)" == "$(tr -d '[:space:]' < "$GDM_MON_RECORD")" ]]; then
-    remove_file "$GDM_MON"
-    remove_file "$GDM_MON_RECORD"
-  else
-    warn "Keeping ${GDM_MON}: it changed since install.sh --gdm-monitors wrote it"
-    remove_file "$GDM_MON_RECORD"
+  if [[ -e "$GDM_MON" ]]; then
+    if [[ "$(sha256sum -- "$GDM_MON" | cut -d' ' -f1)" == "$(tr -d '[:space:]' < "$GDM_MON_RECORD")" ]]; then
+      offer_restore "$GDM_MON"
+    else
+      warn "Keeping ${GDM_MON}: it changed since install.sh --gdm-monitors wrote it"
+    fi
   fi
+  remove_file "$GDM_MON_RECORD"
 fi
 offer_restore "/etc/dracut.conf.d/10-amdgpu-warmfix.conf"
 offer_restore "/etc/dracut.conf.d/20-amdgpu-t2-cmdline.conf"
@@ -289,12 +289,12 @@ if (( REMOVE_ALL )); then
   remove_file "/etc/t2-pci-amdgpu.conf"
   # Firmware version the Thunderbolt patch was made on; meaningless without
   # the image above.
-  if [[ -d /var/lib/t2-pci-amdgpu ]] && (( ! img_kept )); then
+  if [[ -d "$STATE_DIR" ]] && (( ! img_kept )); then
     if (( DRY_RUN )); then
-      say "Would remove: /var/lib/t2-pci-amdgpu"
+      say "Would remove: ${STATE_DIR}"
     else
-      rm -rf -- /var/lib/t2-pci-amdgpu
-      say "Removed: /var/lib/t2-pci-amdgpu"
+      rm -rf -- "$STATE_DIR"
+      say "Removed: ${STATE_DIR}"
     fi
   fi
 else
