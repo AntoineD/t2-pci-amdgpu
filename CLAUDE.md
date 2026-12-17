@@ -45,6 +45,7 @@ Boot, GRUB and initramfs:
 - `10-amdgpu-warmfix.conf` uses `force_drivers`. Every name must be a real `.ko` (`modinfo -n <name>`), or `dracut -f` fails (`pcieport` did). Do not add `apple_gmux`: it moved the failing probe into the initramfs and made boots worse.
 - The real GRUB config is `/boot/grub2/grub.cfg`, even on EFI. Never overwrite `/boot/efi/EFI/fedora/grub.cfg`, a `configfile` stub. With BLS, cmdline params go in with `grubby --update-kernel=ALL --args=...`.
 - `uninstall.sh --all` keeps `acpi_override.img` while GRUB or a BLS entry still names it: a missing `early_initrd` file makes EFI GRUB load no initramfs at all. Clearing it needs `grub2-editenv - unset early_initrd`.
+- Never leave a backup or renamed copy in `/etc/environment.d/`: pam_env reads every file there whatever its suffix, so a `.bak` stays active. `backup()` puts those in `/var/lib/t2-pci-amdgpu/backup/environment.d/`.
 - `install_file` must leave identical files untouched; rewritten mtimes bring back spurious dracut and reboot steps.
 
 Fan:
@@ -95,5 +96,5 @@ journalctl -u amdgpu-warmfix.service -b --no-pager
 - All scripts use `#!/usr/bin/env bash` with `set -Eeuo pipefail`, except `amdgpu-check.sh` — it is an interactive diagnostic and must report every failed probe rather than abort on the first one
 - `install.sh` enables `DEBUG=1` tracing via `PS4` and `set -x`
 - Colored output helpers: `say()` (cyan), `warn()` (yellow), `err()` (red)
-- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting
+- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting (files in `/etc/environment.d` are backed up to `/var/lib/t2-pci-amdgpu/backup/environment.d/` instead)
 - PCI slot addresses: strip domain prefix (`0000:`) to get slot root (e.g., `03:00`), but use full `0000:XX:XX.N` form in sysfs paths

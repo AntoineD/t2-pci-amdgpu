@@ -60,9 +60,12 @@ offer_restore() {
   local file="$1"
   local backups=()
   # Collect backups sorted newest-first
+  local dirs=("$(dirname "$file")")
+  # install.sh keeps backups of /etc/environment.d files out of that directory
+  [[ "${dirs[0]}" == /etc/environment.d ]] && dirs+=("${STATE_DIR}/backup/environment.d")
   while IFS= read -r -d '' b; do
     backups+=("$b")
-  done < <(find "$(dirname "$file")" -maxdepth 1 \
+  done < <(find "${dirs[@]}" -maxdepth 1 \
     -name "$(basename "$file").bak.*" -print0 2>/dev/null | sort -z -r)
 
   (( ${#backups[@]} )) || { remove_file "$file"; return 0; }
