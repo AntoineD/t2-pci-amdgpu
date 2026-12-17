@@ -98,6 +98,8 @@ offer_restore() {
   if (( choice > 0 )); then
     local selected="${backups[$((choice - 1))]}"
     mv -- "$selected" "$file"
+    # A backup kept under /var/lib carries var_lib_t through the mv.
+    if command -v restorecon >/dev/null 2>&1; then restorecon -- "$file" >/dev/null 2>&1 || true; fi
     say "Restored: $file (from ${selected##*.bak.})"
   fi
 
@@ -213,6 +215,16 @@ fi
 if [[ -e /etc/environment.d/90-t2-sw-cursor.conf ]]; then
   offer_restore "/etc/environment.d/90-t2-sw-cursor.conf"
   say "Cursor: the hardware cursor comes back at the next login"
+else
+  # No live file, so no restore prompt; just point at what install.sh moved.
+  sw_backups=()
+  for f in "${STATE_DIR}"/backup/environment.d/90-t2-sw-cursor.conf.*; do
+    [[ -e "$f" ]] || continue
+    sw_backups+=("$f")
+  done
+  if (( ${#sw_backups[@]} )); then
+    say "Found ${#sw_backups[@]} backup(s) of 90-t2-sw-cursor.conf in ${STATE_DIR}/backup/environment.d (not restored)"
+  fi
 fi
 # tuned overrides from t2-tuned-hda.conf.in.  Only files carrying our marker
 # go, so a profile the user wrote under the same name stays; and only while
@@ -293,7 +305,18 @@ if (( REMOVE_ALL )); then
   # Firmware version the Thunderbolt patch was made on; meaningless without
   # the image above.
   if [[ -d "$STATE_DIR" ]] && (( ! img_kept )); then
-    if (( DRY_RUN )); then
+    # backup/ holds files the user may want back (offer_restore reported them
+    # as kept): remove everything else in STATE_DIR and leave backup/ alone.
+    if [[ -n "$(find "${STATE_DIR}/backup" -mindepth 1 ! -type d -print -quit 2>/dev/null)" ]]; then
+      if (( DRY_RUN )); then
+        say "Would remove: ${STATE_DIR} except backup/"
+        say "Would keep backups in ${STATE_DIR}/backup"
+      else
+        find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -name backup -exec rm -rf -- {} +
+        say "Removed: ${STATE_DIR} (except backup/)"
+        warn "Kept backups in ${STATE_DIR}/backup — delete the directory when no longer needed"
+      fi
+    elif (( DRY_RUN )); then
       say "Would remove: ${STATE_DIR}"
     else
       rm -rf -- "$STATE_DIR"

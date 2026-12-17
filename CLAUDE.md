@@ -61,7 +61,7 @@ Audio and tuned:
 
 ## Key files
 
-- `install.sh` / `uninstall.sh`: both take `--dry-run`. The installer ends with an "Action required" block listing only outstanding steps, or "No action required". `uninstall.sh --all` also removes the ACPI image, fan config, `/etc/t2-pci-amdgpu.conf` and `/var/lib/t2-pci-amdgpu`.
+- `install.sh` / `uninstall.sh`: both take `--dry-run`. The installer ends with an "Action required" block listing only outstanding steps, or "No action required". `uninstall.sh --all` also removes the ACPI image, fan config, `/etc/t2-pci-amdgpu.conf` and `/var/lib/t2-pci-amdgpu`, but keeps that directory's `backup/` subdirectory while it holds files.
 - `amdgpu-reset-pci-template`: a fragment, not a script. `install.sh` substitutes `ADDR` (the GPU slot, e.g. `03:00`) and wraps it into `/usr/local/bin/amdgpu-pci-reset-load.sh`, which must stand alone.
 - `install.sh` copies every `*.sh` into `/usr/local/bin`. Sourced helpers are therefore `.bash`: `t2-grub-common.bash` (GRUB facts) and `t2-tuned.bash` (tuned facts). Their functions end in `return 0` where the last test could fail, since callers run under `set -e`.
 - One copy each, called from the scripts' own directory: `t2-unit-state.sh` (unit list and oneshot state), `t2-amd-nodes.sh` (DRM nodes of an AMD VGA function), `t2-facts.sh` (Navi 10 iMac IDs, missing mic LV2 plugin, macsmc).
@@ -96,5 +96,5 @@ journalctl -u amdgpu-warmfix.service -b --no-pager
 - All scripts use `#!/usr/bin/env bash` with `set -Eeuo pipefail`, except `amdgpu-check.sh` — it is an interactive diagnostic and must report every failed probe rather than abort on the first one
 - `install.sh` enables `DEBUG=1` tracing via `PS4` and `set -x`
 - Colored output helpers: `say()` (cyan), `warn()` (yellow), `err()` (red)
-- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting (files in `/etc/environment.d` are backed up to `/var/lib/t2-pci-amdgpu/backup/environment.d/` instead)
+- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting (files in `/etc/environment.d` are backed up to `/var/lib/t2-pci-amdgpu/backup/environment.d/` instead; files in `/usr/local/bin` are not backed up, the repo regenerates them)
 - PCI slot addresses: strip domain prefix (`0000:`) to get slot root (e.g., `03:00`), but use full `0000:XX:XX.N` form in sysfs paths

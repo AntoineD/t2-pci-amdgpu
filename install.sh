@@ -63,6 +63,8 @@ err()    { printf "\033[1;31m[✗]\033[0m %s\n" "$*" >&2; }
 
 backup() {
   [[ -e "$1" ]] || return 0
+  # Every script in BIN_DIR is regenerated from the repo: a copy only piles up.
+  [[ "$(dirname -- "$1")" == "$BIN_DIR" ]] && return 0
   if (( DRY_RUN )); then say "Would back up: $1"; return 0; fi
   local ts dest; ts="$(date +%Y%m%d-%H%M%S)"
   dest="$1.bak.$ts"
@@ -598,9 +600,10 @@ wp_conf t2-mic-wireplumber.conf.in /etc/wireplumber/wireplumber.conf.d/51-t2-mic
 # retired; an earlier install is cleaned up.  See docs/gpu-boot.md.
 SW_CURSOR_CONF=/etc/environment.d/90-t2-sw-cursor.conf
 retire_file "$SW_CURSOR_CONF" "software cursor retired, see docs/gpu-boot.md"
-# Backups of that file made by earlier installs sit in /etc/environment.d and
-# are still read by pam_env (any suffix): move them out of the directory.
-for stray in "${SW_CURSOR_CONF}".bak.*; do
+# Renamed copies of that file (.bak, .bak.<ts>, .off, .disabled, ...) sit in
+# /etc/environment.d and are still read by pam_env (any suffix): move them out
+# of the directory, keeping their names.
+for stray in "${SW_CURSOR_CONF}".*; do
   [[ -e "$stray" ]] || continue
   stray_dest="${STATE_DIR}/backup/environment.d/$(basename -- "$stray")"
   if (( DRY_RUN )); then
