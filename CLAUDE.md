@@ -96,5 +96,5 @@ journalctl -u amdgpu-warmfix.service -b --no-pager
 - All scripts use `#!/usr/bin/env bash` with `set -Eeuo pipefail`, except `amdgpu-check.sh` — it is an interactive diagnostic and must report every failed probe rather than abort on the first one
 - `install.sh` enables `DEBUG=1` tracing via `PS4` and `set -x`
 - Colored output helpers: `say()` (cyan), `warn()` (yellow), `err()` (red)
-- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting (files in `/etc/environment.d` are backed up to `/var/lib/t2-pci-amdgpu/backup/environment.d/` instead; files in `/usr/local/bin` are not backed up, the repo regenerates them)
+- `install.sh` backs up existing files as `<file>.bak.YYYYMMDD-HHMMSS` before overwriting (files in `/etc/environment.d` are backed up to `/var/lib/t2-pci-amdgpu/backup/environment.d/` instead; `*.sh` scripts in `/usr/local/bin` are not backed up, the repo regenerates them; anything else there, such as `t2fanrd`, is)
 - PCI slot addresses: strip domain prefix (`0000:`) to get slot root (e.g., `03:00`), but use full `0000:XX:XX.N` form in sysfs paths

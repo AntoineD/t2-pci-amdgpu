@@ -63,8 +63,9 @@ err()    { printf "\033[1;31m[✗]\033[0m %s\n" "$*" >&2; }
 
 backup() {
   [[ -e "$1" ]] || return 0
-  # Every script in BIN_DIR is regenerated from the repo: a copy only piles up.
-  [[ "$(dirname -- "$1")" == "$BIN_DIR" ]] && return 0
+  # The scripts in BIN_DIR are regenerated from the repo: a copy only piles up.
+  # Anything else there (a hand-built t2fanrd) is still backed up.
+  [[ "$(dirname -- "$1")" == "$BIN_DIR" && "$1" == *.sh ]] && return 0
   if (( DRY_RUN )); then say "Would back up: $1"; return 0; fi
   local ts dest; ts="$(date +%Y%m%d-%H%M%S)"
   dest="$1.bak.$ts"
@@ -606,6 +607,8 @@ retire_file "$SW_CURSOR_CONF" "software cursor retired, see docs/gpu-boot.md"
 for stray in "${SW_CURSOR_CONF}".*; do
   [[ -e "$stray" ]] || continue
   stray_dest="${STATE_DIR}/backup/environment.d/$(basename -- "$stray")"
+  # Never overwrite an earlier copy moved under the same name.
+  [[ -e "$stray_dest" ]] && stray_dest+=".$(date +%Y%m%d-%H%M%S)"
   if (( DRY_RUN )); then
     say "Would move: $stray → $stray_dest (pam_env still reads it)"
   else

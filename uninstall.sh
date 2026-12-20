@@ -215,16 +215,15 @@ fi
 if [[ -e /etc/environment.d/90-t2-sw-cursor.conf ]]; then
   offer_restore "/etc/environment.d/90-t2-sw-cursor.conf"
   say "Cursor: the hardware cursor comes back at the next login"
-else
-  # No live file, so no restore prompt; just point at what install.sh moved.
-  sw_backups=()
-  for f in "${STATE_DIR}"/backup/environment.d/90-t2-sw-cursor.conf.*; do
-    [[ -e "$f" ]] || continue
-    sw_backups+=("$f")
-  done
-  if (( ${#sw_backups[@]} )); then
-    say "Found ${#sw_backups[@]} backup(s) of 90-t2-sw-cursor.conf in ${STATE_DIR}/backup/environment.d (not restored)"
-  fi
+fi
+# Copies install.sh moved out of /etc/environment.d (.off, .bak, …) are never
+# offered for restore: name the ones still there.
+sw_left=()
+for f in "${STATE_DIR}"/backup/environment.d/90-t2-sw-cursor.conf.*; do
+  [[ -e "$f" ]] && sw_left+=("${f##*/}")
+done
+if (( ${#sw_left[@]} )); then
+  say "Kept in ${STATE_DIR}/backup/environment.d (not restored): ${sw_left[*]}"
 fi
 # tuned overrides from t2-tuned-hda.conf.in.  Only files carrying our marker
 # go, so a profile the user wrote under the same name stays; and only while
@@ -314,7 +313,8 @@ if (( REMOVE_ALL )); then
       else
         find "$STATE_DIR" -mindepth 1 -maxdepth 1 ! -name backup -exec rm -rf -- {} +
         say "Removed: ${STATE_DIR} (except backup/)"
-        warn "Kept backups in ${STATE_DIR}/backup — delete the directory when no longer needed"
+        warn "Kept backups in ${STATE_DIR}/backup — delete the directory when no longer needed:"
+        find "${STATE_DIR}/backup" -mindepth 1 ! -type d -printf '  %P\n'
       fi
     elif (( DRY_RUN )); then
       say "Would remove: ${STATE_DIR}"
