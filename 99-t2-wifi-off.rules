@@ -1,6 +1,6 @@
 # /etc/udev/rules.d/99-t2-wifi-off.rules
 # Take the unused Broadcom Wi-Fi, and the root port above it, out of the PCI
-# tree.  Installed only by `install.sh --disable-wifi`.
+# tree.  Installed by default; `install.sh --enable-wifi` leaves it out.
 #
 # Apple's _PS3 and _PS0 for the Wi-Fi root port (\_SB.PCI0.RP01, child ARPT)
 # each wait up to 1 s for the PCIe link to drop or come back.  With no Wi-Fi
@@ -10,7 +10,7 @@
 # powered as it already was with no driver.  Bluetooth is on the UART, not on
 # this port.
 #
-# Undo: delete this file, then `echo 1 | sudo tee /sys/bus/pci/rescan`.
+# Undo: `sudo ./install.sh --enable-wifi`, then reboot.
 
 ACTION=="add", SUBSYSTEM=="pci", ATTR{firmware_node/path}=="*.ARPT", \
   RUN+="/bin/sh -c '[ -w /sys%p/../remove ] && echo 1 > /sys%p/../remove'"

@@ -34,12 +34,14 @@ The patcher passes that copy through unchanged. `install.sh` re-emits it only
 while `/sys/class/dmi/id/bios_version` matches `/var/lib/t2-pci-amdgpu/TbtOnPCH.bios`;
 after a firmware update it leaves the table out so a boot shows the new one.
 
-`--disable-wifi` installs `99-t2-wifi-off.rules`, which removes the `ARPT` parent
+By default (since 2026-12-26; before, only with `--disable-wifi`) `install.sh`
+installs `99-t2-wifi-off.rules`, which removes the `ARPT` parent
 port at boot instead of patching RP01 in the DSDT. It also installs
 `t2-wifi-off.conf` (blacklist `brcmfmac`): the driver otherwise probed before
 the rule ran, and again after the warmfix's bus rescan re-added the port, with
 a `__flush_work` WARN each time. The user of this repo does not use Wi-Fi, and
-brcmfmac never bound the BCM4364 (no Apple firmware files).
+brcmfmac never bound the BCM4364 (no Apple firmware files). `--enable-wifi` leaves
+both files out and is remembered in `/var/lib/t2-pci-amdgpu/wifi-enabled`.
 
 The `pm_async=off` in `/proc/cmdline` comes from the t2 kernel's built-in
 `CONFIG_CMDLINE`, not GRUB. The `Command line:` boot log line does not show it.

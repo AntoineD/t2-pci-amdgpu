@@ -114,9 +114,10 @@ controller and the Wi-Fi port on every wake. Under Linux those steps wait for
 replies that never come, and only give up on timeouts.
 
 **What the fix does:** the installer patches Apple's Thunderbolt table from
-the live firmware, so its waits end at once, which saves about 9 s. If you do
-not use Wi-Fi, `install.sh --disable-wifi` also removes the Wi-Fi port and its
-1 s wait on both sleep and wake. With both, a wake on iMac20,2 went from
+the live firmware, so its waits end at once, which saves about 9 s. It also
+turns Wi-Fi off by default, which removes the Wi-Fi port and its 1 s wait on
+both sleep and wake. **If you use Wi-Fi, install with
+`install.sh --enable-wifi`.** With both, a wake on iMac20,2 went from
 10.1 s to 0.68 s. See
 [Wake from sleep: the patch in detail](#wake-from-sleep-the-patch-in-detail).
 
@@ -171,9 +172,12 @@ sudo ./install.sh                     # install
 sudo ./install.sh --dry-run           # preview, change nothing
 sudo ./install.sh --force-fan-conf    # also reset a hand-tuned /etc/t2fand.conf
 sudo ./install.sh --fan-daemon        # 7.3+ kernels: let t2fanrd drive the fan (undo: --no-fan-daemon)
-sudo ./install.sh --disable-wifi      # also drop the unused Wi-Fi (faster suspend/resume)
+sudo ./install.sh --enable-wifi       # keep Wi-Fi, which is turned off by default (undo: --disable-wifi)
 sudo ./install.sh --gdm-monitors      # copy your display layout (e.g. 3840x2160 untiled) to the login screen
 ```
+
+> **Wi-Fi is turned off by default** from the next boot, to speed up sleep and
+> wake. If you use it, install with `--enable-wifi`; later runs remember it.
 
 The installer will:
 
@@ -530,9 +534,9 @@ devices runtime-suspend, so the methods run only on system resume.
 After a firmware update the installer leaves the patch out until a boot has
 shown the new table.
 
-For the Wi-Fi port there is nothing to patch short of the DSDT. If you do not use
-Wi-Fi, `install.sh --disable-wifi` removes the port at boot instead, so its two
-1 s waits go with it. It also blacklists `brcmfmac`, which could not drive the
+For the Wi-Fi port there is nothing to patch short of the DSDT. So
+`install.sh` removes the port at boot instead, unless you give `--enable-wifi`,
+and its two 1 s waits go with it. It also blacklists `brcmfmac`, which could not drive the
 chip without Apple's firmware anyway.
 
 **Measure a resume:**
@@ -694,8 +698,8 @@ the T2 bridge binding, the `fan1_manual` attribute, or the GPU's PCI node.
 | `amdgpu-navi10-imac.conf` | `/etc/modprobe.d/` | Only on iMac20,x with a Navi 10 GPU (Radeon Pro 5700 / 5700 XT). Sets `amdgpu.ppfeaturemask=0xfff7bffd`, which keeps memory-clock scaling out of the power-management controller's start-up request. Without it, that controller hangs on most cold boots, and the GPU only came up after the warmfix's reset, ~6 s later and without HDMI/DP audio. With it, 9 of 9 cold boots came up first time. Cost: the memory clock cannot scale up under load. |
 | `99-amdgpu-t2.rules` | `/etc/udev/rules.d/` | Pins the AMD VGA function to `power/control=on` at device bind; sets the DPM level saved in `/etc/t2-pci-amdgpu.conf` (`low` when there is none); records amdgpu's successful bind (`AMDGPU_WARMFIX_BOUND=1`) so the warmfix can stop waiting for the probe. Also targets the HDMI audio function, but that write is best-effort — `snd_hda_intel` resets it to `auto` when it binds, which is why the module option above exists |
 | `99-t2-usb.rules` | `/etc/udev/rules.d/` | Pins USB root hubs (`idVendor=1d6b`, hub class `09`) to `power/control=on`. T2 xHCI hubs autosuspend aggressively and stop reporting device attach events; pinning the root hubs awake fixes USB-to-Ethernet adapters and similar devices not appearing in `lsusb`. |
-| `99-t2-wifi-off.rules` | `/etc/udev/rules.d/` | Only with `install.sh --disable-wifi`. Removes the Wi-Fi (ACPI `ARPT`) and its root port from the PCI tree at boot, so Apple's 1 s link waits on that port no longer run on every suspend and resume. Bluetooth is unaffected — it is on the UART. |
-| `t2-wifi-off.conf` | `/etc/modprobe.d/` | Only with `install.sh --disable-wifi`. Blacklists `brcmfmac`, which without Apple's firmware files only fails its probe and logs a `__flush_work` warning every boot. |
+| `99-t2-wifi-off.rules` | `/etc/udev/rules.d/` | Default; left out with `install.sh --enable-wifi`. Removes the Wi-Fi (ACPI `ARPT`) and its root port from the PCI tree at boot, so Apple's 1 s link waits on that port no longer run on every suspend and resume. Bluetooth is unaffected — it is on the UART. |
+| `t2-wifi-off.conf` | `/etc/modprobe.d/` | Default; left out with `install.sh --enable-wifi`. Blacklists `brcmfmac`, which without Apple's firmware files only fails its probe and logs a `__flush_work` warning every boot. |
 | `monitors.xml` | `/var/lib/gdm/.config/` | Only with `install.sh --gdm-monitors`. A copy of the invoking user's `~/.config/monitors.xml`, so the gdm login screen uses the same layout (for example 3840×2160 untiled on the iMac 5K). One-shot: re-run after changing resolution or scale. `uninstall.sh` removes it only while it is unchanged. |
 | `t2-audio-wireplumber.conf.in` | `/etc/wireplumber/wireplumber.conf.d/50-t2-stereo-speakers.conf` (generated) | Only on T2 Macs whose speakers are one 4-channel output and that have no t2linux-audio speaker profile (iMac20,x). Adds a stereo "iMac Speakers" output in front of it and gives the card, raw speaker output and headset mic clearer names. See [Speaker output in detail](#speaker-output-in-detail). |
 | `t2-mic-wireplumber.conf.in` | `/etc/wireplumber/wireplumber.conf.d/51-t2-mic.conf` (generated) | Same Macs as the speaker filter. Adds an "iMac Microphone" input that amplifies the raw T2 microphone by 40 dB, with a high-pass and a limiter. See [Microphone input in detail](#microphone-input-in-detail). |

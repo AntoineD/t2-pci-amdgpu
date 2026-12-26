@@ -16,7 +16,7 @@ This file keeps the rules. The reasoning, measurements and failed attempts behin
 |---|---|
 | `docs/gpu-boot.md` | The five layers in full: ACPI override, cold-probe mask, ASPM, DPM level, udev, tuned vs HDA audio, warmfix wait and end signals, HDMI audio gap, `imac5k_table`, 5K tiles and cursor flicker; unit ordering without udev-settle |
 | `docs/fan.md` | t2fanrd config path and curve, loud-fan diagnosis, the 2700 RPM cap, suspend, macsmc kernels (7.3+) |
-| `docs/s3-resume.md` | 10 s resume stall in Apple's `_PS0` methods, `t2-tbt-acpi-patch.py`, `--disable-wifi` |
+| `docs/s3-resume.md` | 10 s resume stall in Apple's `_PS0` methods, `t2-tbt-acpi-patch.py`, Wi-Fi off by default (`--enable-wifi`) |
 | `docs/audio.md` | Stereo speaker filter and +40 dB mic filter (WirePlumber), how to verify them |
 | `docs/files.md` | Every repo file: what it installs, when, and how the installer decides its "Action required" steps |
 

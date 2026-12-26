@@ -18,16 +18,18 @@
 #   - tuned profiles with [audio]    → /etc/tuned/profiles/<name>/tuned.conf
 #                                      (generated from t2-tuned-hda.conf.in)
 #
-# Usage: sudo ./install.sh [--dry-run] [--force-fan-conf] [--disable-wifi] [--gdm-monitors]
+# Usage: sudo ./install.sh [--dry-run] [--force-fan-conf] [--enable-wifi | --disable-wifi] [--gdm-monitors]
 #                          [--fan-daemon | --no-fan-daemon]
 #
 #   --dry-run          Show what would be installed without making changes
 #   --force-fan-conf   Overwrite /etc/t2fand.conf with the shipped default even
 #                      if its thresholds look hand-tuned
-#   --disable-wifi     Remove the Wi-Fi and its root port from the PCI tree at
-#                      boot (99-t2-wifi-off.rules) and blacklist brcmfmac
-#                      (t2-wifi-off.conf); saves 1 s on every suspend and 1 s
-#                      on every resume.  Only for machines that do not use Wi-Fi.
+#   --enable-wifi      Keep Wi-Fi.  By default the installer turns it off: it
+#                      removes the Wi-Fi and its root port from the PCI tree at
+#                      boot (99-t2-wifi-off.rules) and blacklists brcmfmac
+#                      (t2-wifi-off.conf), which saves 1 s on every suspend and
+#                      1 s on every resume.  Remembered by later runs.
+#   --disable-wifi     Back to the default after --enable-wifi.
 #   --gdm-monitors     Copy the display layout of the invoking user ($SUDO_USER,
 #                      ~/.config/monitors.xml) to the gdm login screen
 #                      (/var/lib/gdm/.config/monitors.xml).  One-shot: not
@@ -45,6 +47,7 @@ shopt -s nullglob
 DRY_RUN=0
 FORCE_FAN_CONF=0
 DISABLE_WIFI=0
+ENABLE_WIFI=0
 GDM_MONITORS=0
 FAN_DAEMON_ON=0
 FAN_DAEMON_OFF=0
@@ -52,6 +55,7 @@ while (( $# )); do
   case "$1" in
     --dry-run)        DRY_RUN=1 ;;
     --force-fan-conf) FORCE_FAN_CONF=1 ;;
+    --enable-wifi)    ENABLE_WIFI=1 ;;
     --disable-wifi)   DISABLE_WIFI=1 ;;
     --gdm-monitors)   GDM_MONITORS=1 ;;
     --fan-daemon)     FAN_DAEMON_ON=1 ;;
@@ -61,6 +65,10 @@ while (( $# )); do
   esac
   shift
 done
+if (( ENABLE_WIFI && DISABLE_WIFI )); then
+  printf "\033[1;31m[✗]\033[0m --enable-wifi and --disable-wifi exclude each other\n" >&2
+  exit 1
+fi
 if (( FAN_DAEMON_ON && FAN_DAEMON_OFF )); then
   printf "\033[1;31m[✗]\033[0m --fan-daemon and --no-fan-daemon exclude each other\n" >&2
   exit 1
@@ -577,13 +585,39 @@ else
 fi
 install_file "${SRC_DIR}/99-amdgpu-t2.rules"        "/etc/udev/rules.d/99-amdgpu-t2.rules"
 install_file "${SRC_DIR}/99-t2-usb.rules"           "/etc/udev/rules.d/99-t2-usb.rules"
-if (( DISABLE_WIFI )); then
-  install_file "${SRC_DIR}/99-t2-wifi-off.rules"    "/etc/udev/rules.d/99-t2-wifi-off.rules"
-  install_file "${SRC_DIR}/t2-wifi-off.conf"        "/etc/modprobe.d/t2-wifi-off.conf"
-elif [[ -f /etc/udev/rules.d/99-t2-wifi-off.rules || -f /etc/modprobe.d/t2-wifi-off.conf ]]; then
-  say "Keeping the --disable-wifi files — Wi-Fi stays off. To bring it back, delete"
-  say "  /etc/udev/rules.d/99-t2-wifi-off.rules and /etc/modprobe.d/t2-wifi-off.conf,"
-  say "  run 'echo 1 | sudo tee /sys/bus/pci/rescan', and re-run this installer"
+# Wi-Fi is off unless --enable-wifi was given, now or in an earlier run
+# (WIFI_KEEP_FILE is the record; --disable-wifi clears it).
+WIFI_KEEP_FILE="${STATE_DIR}/wifi-enabled"
+wifi_keep=$ENABLE_WIFI
+if (( ! DISABLE_WIFI )) && [[ -e "$WIFI_KEEP_FILE" ]]; then wifi_keep=1; fi
+wifi_off_files=(/etc/udev/rules.d/99-t2-wifi-off.rules /etc/modprobe.d/t2-wifi-off.conf)
+if (( wifi_keep )); then
+  say "Wi-Fi: kept (--enable-wifi); --disable-wifi turns it off"
+  if (( ! DRY_RUN )); then
+    mkdir -p -- "$STATE_DIR"
+    [[ -e "$WIFI_KEEP_FILE" ]] || : > "$WIFI_KEEP_FILE"
+  fi
+  wifi_was_off=0
+  for f in "${wifi_off_files[@]}"; do
+    [[ ! -e "$f" ]] || wifi_was_off=1
+    retire_file "$f" "--enable-wifi"
+  done
+  if (( wifi_was_off )); then
+    warn "Wi-Fi comes back at the next boot, after any dracut step listed below"
+  fi
+else
+  say "Wi-Fi: off (default); --enable-wifi keeps it"
+  if (( ! DRY_RUN )); then rm -f -- "$WIFI_KEEP_FILE"; fi
+  # A wireless interface that is up may be this machine's only network.
+  for d in /sys/class/net/*/wireless; do
+    n="${d%/wireless}"
+    if [[ "$(cat "$n/operstate" 2>/dev/null || true)" == up ]]; then
+      warn "Wi-Fi (${n##*/}) is in use now and stops working at the next boot."
+      warn "  To keep it: re-run with --enable-wifi"
+    fi
+  done
+  install_file "${SRC_DIR}/99-t2-wifi-off.rules"    "${wifi_off_files[0]}"
+  install_file "${SRC_DIR}/t2-wifi-off.conf"        "${wifi_off_files[1]}"
 fi
 # Speakers: T2 cards with the 4-channel speaker layout (UCM AppleT2x4) and no
 # t2linux-audio DSP profile for the model (iMac20,x) get a stereo sink in
@@ -1082,7 +1116,7 @@ for f in "${initramfs_inputs[@]}"; do
   m="$(mtime "$f")"
   if (( m > newest_input )); then newest_input=$m; fi
 done
-# A deleted input moves no mtime (the --disable-wifi files, say), so look for
+# A deleted input moves no mtime (the t2-wifi-off files, say), so look for
 # it inside the image instead.  lsinitrd needs root to read the image.
 missing_inputs=()
 for f in "${initramfs_inputs[@]}"; do
