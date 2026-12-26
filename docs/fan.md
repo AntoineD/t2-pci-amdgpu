@@ -102,6 +102,8 @@ the 2026-10-17 cold boot included, and an all-core burst ran the fan at
 3551–3667 RPM. The packaged build ignores the key. `install.sh`'s fan-config
 verdict looks only at the band, `speed_curve` and `always_full_speed`, so it
 keeps the extra line, but a rewrite (legacy band, `--force-fan-conf`) drops it.
+Since 2026-12-26 `install.sh --fan-daemon` replaces this set-up on macsmc kernels
+(below) and retires `90-dev.conf`.
 
 ## Fan control across suspend
 
@@ -142,7 +144,7 @@ no `fan1_output`.
   `t2fanrd`'s `After=applesmc-late.service` is harmless without the unit.
   After installing an older kernel that ships applesmc, re-run `install.sh`;
   `amdgpu-check.sh` warns until then.
-- **The SMC's own curve drives the fan, and t2fanrd skips itself** (same
+- **By default the SMC's own curve drives the fan, and t2fanrd skips itself** (same
   check; the package drop-in needs `+`, because `ProtectKernelModules=` hides
   `/usr/lib/modules` from the sandbox). Measured 2026-11-13 on iMac20,2, 1 Hz:
   - Idle: target 1200 for 10 min, through 40 min of normal use, and for 10 min
@@ -197,27 +199,50 @@ no `fan1_output`.
     36 % in the 5 min before), then none until 19:36 with no game played.
   The SMC reads the GPU die (`TG0D`, equal to amdgpu's edge reading). The
   packaged t2fanrd globs `card0` only, and the GPU is `card1` on iMac20,2.
-- **Taking the fan from the SMC (test prepared 2026-11-30, not yet run).**
-  Upstream T2FanRD (GnomedDev) was archived on 2026-11-16 and points to the
-  sharpenedblade fork, which is the packaged build. The local branch
-  `macsmc-fan-test` in `~/Dev/T2FanRD` merges the GPU-on-any-card branch with
-  sharpenedblade PR #2 (hand the fan back by writing 0 to `fanN_target`,
-  tolerate min/max jitter). In mainline `macsmc-hwmon.c` a target inside
-  [`fan1_min`, `fan1_max`] sets the mode key to manual, 0 sets it back to
-  auto, anything else is `EINVAL`. The question to answer: does the SMC keep
-  the daemon's target while it has lost `TG1D`?
-- **A daemon could not do much better.** `macsmc_hwmon` refuses a target
-  outside [`fan1_min`, `fan1_max`] with `-EINVAL`, so 2700 is the ceiling.
-  Writes need the unsafe `fan_control=1`, which taints the kernel; patch 9004
-  only makes `fan1_target` 0644. The packaged t2fanrd (`0.1.2-2.20261113git4b5439a`,
-  sharpenedblade branch `hwmon-support`) supports macsmc. It drives hwmon fans except
-  `name=amdgpu` (amdgpu exposes a phantom `fan1_target`, max 4950), sets
-  `fan_control=1` and writes `fan1_target`. On stop it writes nothing to a hwmon
-  fan, so the fan stays manual at the last RPM. The driver re-asserts manual
-  mode after a resume by itself. To run the daemon anyway, add a later drop-in
-  with empty `ExecCondition=` and `ExecStartPre=` (the drop-in's wait is for
-  applesmc's `fan1_manual`, which macsmc lacks). The binary must support macsmc:
-  `t2fanrd-dev` from `90-dev.conf` does not.
+- **Taking the fan from the SMC: `install.sh --fan-daemon`.** Off by default,
+  remembered once given, undone with `--no-fan-daemon`. It installs
+  `t2fanrd-macsmc.conf` as `t2fanrd.service.d/20-t2-macsmc.conf`, which clears
+  the `ExecCondition=` above and runs `/usr/local/bin/t2fanrd-macsmc`.
+  - The driver: in mainline `macsmc-hwmon.c` a target inside
+    [`fan1_min`, `fan1_max`] sets the mode key to manual, 0 sets it back to
+    auto, anything else is `EINVAL`. Writes need the unsafe `fan_control=1`,
+    which taints the kernel (64); patch 9004 only makes `fan1_target` 0644.
+    `--no-fan-daemon` leaves the parameter and the taint until the next reboot.
+  - The build: branch `macsmc-fan-test-on-pr2` (4301f72) of the
+    [AntoineD/T2FanRD](https://github.com/AntoineD/T2FanRD) fork, on top of
+    sharpenedblade PR #2. It hands the fan back by writing 0 to `fanN_target`,
+    finds the GPU on any DRM card, keeps the last GPU temperature while its
+    sensor is gone, and accepts `max_speed`. Each write is clamped to the live
+    `fan1_max`, which flips between 2700 and 3600 within a boot (cause
+    unknown), so `max_speed=3600` cannot exceed 2700 while the SMC reports it.
+  - Why not the packaged build (`0.1.2-2.20261113git4b5439a`): it supports
+    macsmc, but globs `card0` only, and the GPU is `card1` on iMac20,2, so GPU
+    heat would not reach the curve. On stop it writes nothing to a hwmon fan,
+    which stays manual at the last RPM.
+  - **The daemon's target wins over the fail-safe** (2026-12-19, 7.3.9,
+    unmasked). Started during a pulse, it brought the fan from the SMC's 1898
+    target to ~1200 RPM within 4 s, with `TG1D` still lost and `PZ3T` at 100.
+    In a 4 h log without games, `TG1D` was lost in 24 % of the samples and no
+    pulse followed: all 10 rises above 1500 RPM came with the CPU at 82–100 °C.
+  - Games, with `TG1D` lost throughout, no pulse either:
+
+    | | SMC curve, 11-28 | daemon 60/90, 12-19 | daemon 60/85, 12-26 |
+    |---|---|---|---|
+    | Load logged | ~21 min | ~27 min | ~8 min |
+    | GPU edge, median / max | 67 / 81 °C | 79 / 84 °C | 75 / 80 °C |
+    | GPU power, median | 56 W | 73 W | 69 W |
+    | Fan, median / max | 1972 / 3093 RPM | 1803 / 2242 RPM | 1726 / 2493 RPM |
+
+    The loads differ, so this does not rank the curves. At an edge of
+    75–80 °C both daemon bands ran the fan at the same median (1742 and
+    1760 RPM): the gain from ending the curve at 85 is not established, and
+    the shipped default stays 60/90.
+  - S3 (2026-12-26, 7.3.10, 12.5 min asleep): `t2fanrd-resume` restarted the
+    daemon, the target stayed at 1220, and the fan read 1459 RPM for a moment
+    before settling at ~1220. `TG1D`, lost before the suspend, was readable in
+    all 252 samples of the 4.5 min after it.
+  - Not tested: this build on an applesmc kernel, and a T2 Mac other than
+    iMac20,2.
 - `rtc_macsmc` is `rtc0` (patch 3009 disables the other RTCs) and set the
   system clock ~21 min fast at boot; chrony stepped it back.
 

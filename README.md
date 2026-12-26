@@ -83,6 +83,14 @@ old `applesmc` driver from loading, which on those kernels fails after hanging
 for almost two minutes at boot and stops the fan daemon from ever starting.
 The same install still runs the daemon when you boot an older kernel.
 
+If you still hear the fan rise and fall in short bursts there, mostly in games,
+run `sudo ./install.sh --fan-daemon`. The firmware sometimes loses its reading
+of the GPU temperature and speeds the fan up as a precaution. With this option
+the daemon sets the speed instead, from the CPU and GPU temperatures. It is off
+by default: it was tested on an iMac20,2 only, and it turns on a driver setting
+the kernel marks as unsafe. The installer remembers it;
+`sudo ./install.sh --no-fan-daemon` goes back to the firmware's curve.
+
 **What the fix does on 7.2 and older kernels:**
 
 - Uses the t2linux `t2fanrd` package when it is installed, or a bundled build
@@ -162,6 +170,7 @@ Choose it once as your input. The filter needs two packages, `lv2-swh-plugins` a
 sudo ./install.sh                     # install
 sudo ./install.sh --dry-run           # preview, change nothing
 sudo ./install.sh --force-fan-conf    # also reset a hand-tuned /etc/t2fand.conf
+sudo ./install.sh --fan-daemon        # 7.3+ kernels: let t2fanrd drive the fan (undo: --no-fan-daemon)
 sudo ./install.sh --disable-wifi      # also drop the unused Wi-Fi (faster suspend/resume)
 sudo ./install.sh --gdm-monitors      # copy your display layout (e.g. 3840x2160 untiled) to the login screen
 ```
@@ -182,7 +191,8 @@ The installer will:
    restart a running `t2fanrd` so the change takes effect
 7. Enable `amdgpu-warmfix`, `t2fanrd`, `t2fanrd-resume`, and `applesmc-late` services
    (`applesmc-late` only while an installed kernel ships applesmc)
-   (on 7.3+ kernels `t2fanrd` and `applesmc-late` skip themselves at start)
+   (on 7.3+ kernels `applesmc-late` skips itself at start, and so does `t2fanrd`
+   unless you gave `--fan-daemon`)
 8. Create a display manager drop-in so the DM starts after warmfix
 9. End with an "Action required" list of only the steps this system still
    needs (GRUB edits, `grubby`, `dracut`, reboot), or "No action required"
@@ -362,8 +372,9 @@ Verify with `lspci -nn | grep VGA`. The installer detects the slot on every run,
 **Fan loud and unrelated to CPU load** (ramps at idle, ignores a cool package),
 on 7.2 and older kernels: `t2fanrd` is not running, so the SMC is driving the
 fan on its own firmware curve — which follows chassis/ambient sensors, not the
-CPU package. On 7.3 and later the SMC's curve is the intended set-up, and
-`t2fanrd` and `applesmc-late` show as skipped; `amdgpu-check.sh` says which
+CPU package. On 7.3 and later the SMC's curve is the default set-up, and
+`t2fanrd` and `applesmc-late` show as skipped (with `--fan-daemon`, `t2fanrd`
+is active); `amdgpu-check.sh` says which
 case applies.
 
 `amdgpu-check.sh` reports all of this under "Fan daemon". By hand:
@@ -648,7 +659,8 @@ Without it, `parecord` remixes the channels and AUX2 comes back as all zeros.
 | `amdgpu-warmfix.service` | `/etc/systemd/system/` | Runs the PCI reset at boot, before the display manager, if amdgpu's cold probe failed. Skips itself when `nomodeset` is set without an `amdgpu.modeset` override. |
 | `t2fanrd-dropin.conf` | `/etc/systemd/system/t2fanrd.service.d/10-t2-pci-amdgpu.conf` | When the t2linux `t2fanrd` package is installed (`/usr/bin/t2fanrd`): adds to the package's own unit the wait for the fan attribute, `RestartSec=5`, ordering after `applesmc-late`, and handing the fan back to the SMC on stop. It also skips the daemon on 7.3+ kernels (`macsmc_acpi`), where the SMC drives the fan. The package's sandboxed unit and newer build are used as they are. |
 | `t2fanrd.service` | `/etc/systemd/system/` | Fallback without the package: runs the bundled T2 fan daemon (it also skips itself on 7.3+ kernels) |
-| `t2fanrd-resume.service` | `/etc/systemd/system/` | Restarts `t2fanrd` after resume — the SMC drops manual fan control across S3, so without this the fan runs loud until the daemon is restarted by hand. On 7.3+ kernels the daemon is not running, so this restarts nothing |
+| `t2fanrd-macsmc.conf` | `/etc/systemd/system/t2fanrd.service.d/20-t2-macsmc.conf` | Only with `--fan-daemon`: runs `t2fanrd-macsmc` on 7.3+ kernels, turns on `macsmc_hwmon`'s `fan_control`, and hands the fan back to the SMC on stop |
+| `t2fanrd-resume.service` | `/etc/systemd/system/` | Restarts `t2fanrd` after resume — the SMC drops manual fan control across S3, so without this the fan runs loud until the daemon is restarted by hand. On 7.3+ kernels the daemon runs only with `--fan-daemon`; otherwise this restarts nothing |
 | `applesmc-late.service` | `/etc/systemd/system/` | Installed only while an installed kernel ships `applesmc`. Loads `applesmc` once the T2 bridge driver has bound (`t2bce_core`; `apple-bce` before the 7.1 t2 kernel). Skips itself on kernels with `macsmc_acpi` (t2 7.3+), where `applesmc` must not load |
 
 None of these units order themselves after `systemd-udev-settle.service`. It is
@@ -672,6 +684,7 @@ the T2 bridge binding, the `fan1_manual` attribute, or the GPU's PCI node.
 | `t2-gpu-dpm.sh` | `/usr/local/bin/` | Shows or sets the GPU's DPM level (`low`, `auto`, `high`). Setting it saves `T2_GPU_DPM` in `/etc/t2-pci-amdgpu.conf` for every boot and applies it at once. See [GPU performance level](#gpu-performance-level) |
 | `t2-wait-sysfs.sh` | `/usr/local/bin/` | Blocks until a sysfs path matching any given glob appears. Used as `ExecStartPre=` in place of `udevadm settle` — waits for the one device the unit needs instead of the whole coldplug queue |
 | `t2fanrd` | `/usr/local/bin/` | Fallback without the package: prebuilt T2 fan controller daemon — [GnomedDev/T2FanRD](https://github.com/GnomedDev/T2FanRD). With the package installed, the installer removes any copy here (backed up) |
+| `t2fanrd-macsmc` | `/usr/local/bin/` | Only with `--fan-daemon`: fan daemon build for 7.3+ kernels, from the [AntoineD/T2FanRD](https://github.com/AntoineD/T2FanRD) fork |
 
 ### Config files
 
@@ -716,4 +729,5 @@ the T2 bridge binding, the `fan1_manual` attribute, or the GPU's PCI node.
 
 - Developed on Fedora 43, now running Fedora 44, iMac20,2 (EFI boot).
 - Should work on other T2 Macs with AMD GPUs — feedback welcome.
+- `t2fanrd-macsmc` binary: SHA256 `116e505d5ef32597114beab3b4137c38b8fe519e49d42c382d13942b528b07e4`, built with rustc 1.100.1 from [AntoineD/T2FanRD](https://github.com/AntoineD/T2FanRD) commit `4301f72` (branch `macsmc-fan-test-on-pr2`) with `cargo build --release --locked`. Local paths are remapped with `RUSTFLAGS=--remap-path-prefix`.
 - `t2fanrd` binary: SHA256 `32612f571e8de56497c7c36dc32b4f6ba85cd25888afd5bb25c6de735f5fe52f`, built with rustc 1.87.0 from [GnomedDev/T2FanRD](https://github.com/GnomedDev/T2FanRD) before its April 2026 fixes. Upstream publishes no releases or tags, so there is nothing to check the hash against. It is only a fallback: on Fedora, install the t2linux COPR's `t2fanrd` package (`/usr/bin/t2fanrd`), a newer build that logs only to a terminal instead of flooding the journal, and the installer uses it instead.

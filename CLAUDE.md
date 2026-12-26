@@ -52,7 +52,7 @@ Fan:
 - t2fanrd reads only `/etc/t2fand.conf` (no "r") and ignores `--config`. The section header is `[Fan1]`. Add every shipped band to `FAN_LEGACY_BANDS` when changing the default.
 - Judge the daemon by `fan1_manual` and `NRestarts`, not `systemctl is-active`. Every `ExecStartPre=` modprobe keeps its `-` prefix.
 - Reach applesmc sysfs through `/sys/bus/acpi/devices/APP0001:*/`.
-- On macsmc kernels (t2 7.3+), applesmc must not load and t2fanrd skips itself; the SMC's own curve drives the fan.
+- On macsmc kernels (t2 7.3+), applesmc must not load. By default t2fanrd skips itself and the SMC's own curve drives the fan. `install.sh --fan-daemon` (remembered by its `20-t2-macsmc.conf` drop-in, undone with `--no-fan-daemon`) runs `t2fanrd-macsmc` instead. Never point that drop-in at the packaged build: it misses the GPU sensor on `card1`.
 
 Audio and tuned:
 - Change the tuned template's settings only with a migration: older generated files would otherwise look user-edited.
@@ -67,7 +67,7 @@ Audio and tuned:
 - One copy each, called from the scripts' own directory: `t2-unit-state.sh` (unit list and oneshot state), `t2-amd-nodes.sh` (DRM nodes of an AMD VGA function), `t2-facts.sh` (Navi 10 iMac IDs, missing mic LV2 plugin, macsmc).
 - Diagnostics: `amdgpu-check.sh` (full health check), `t2-gpu-status.sh` (snapshot), `t2-tuned-audio.sh` (what tuned does to `power_save_controller`). `t2-gpu-dpm.sh` sets the DPM level.
 - `t2-tbt-acpi-patch.py`: patches the live TbtOnPCH table at install time (S3 resume fix); run with `python3`, never installed.
-- `t2fanrd`: the t2linux package's build and unit win when installed, with `t2fanrd-dropin.conf` as a drop-in; otherwise the bundled binary and unit are installed.
+- `t2fanrd`: the t2linux package's build and unit win when installed, with `t2fanrd-dropin.conf` as a drop-in; otherwise the bundled binary and unit are installed. `t2fanrd-macsmc` (binary) and `t2fanrd-macsmc.conf` go in only with `--fan-daemon`.
 
 ## Testing and verification
 

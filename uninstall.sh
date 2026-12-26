@@ -159,6 +159,7 @@ for f in amdgpu-warmfix.service t2fanrd-resume.service t2fanrd.service applesmc-
 done
 # Drop-in for the t2linux package's own t2fanrd unit
 offer_restore "/etc/systemd/system/t2fanrd.service.d/10-t2-pci-amdgpu.conf"
+offer_restore "/etc/systemd/system/t2fanrd.service.d/20-t2-macsmc.conf"   # install.sh --fan-daemon
 if ! (( DRY_RUN )); then
   rmdir -- /etc/systemd/system/t2fanrd.service.d 2>/dev/null && say "Removed empty dir: /etc/systemd/system/t2fanrd.service.d" || true
 fi
@@ -173,7 +174,7 @@ fi
 # The repo's *.sh, the way install.sh copies them, so a new helper needs no edit
 # here; plus the generated script, the bundled binary and names older installs
 # put there.
-bin_files=(amdgpu-pci-reset-load.sh t2fanrd)
+bin_files=(amdgpu-pci-reset-load.sh t2fanrd t2fanrd-macsmc)
 for f in "${SRC_DIR}"/*.sh; do
   case "${f##*/}" in install.sh|uninstall.sh) continue ;; esac
   bin_files+=("${f##*/}")

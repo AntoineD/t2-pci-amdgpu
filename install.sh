@@ -7,6 +7,8 @@
 #   - systemd service units          → /etc/systemd/system/
 #   - GPU PCI reset script           → /usr/local/bin/ (generated from template)
 #   - Helper scripts + t2fanrd       → /usr/local/bin/
+#   - With --fan-daemon only         → /usr/local/bin/t2fanrd-macsmc and
+#       /etc/systemd/system/t2fanrd.service.d/20-t2-macsmc.conf
 #   - modprobe.d, udev, dracut files → respective system dirs
 #   - Display manager drop-in        → warmfix runs before DM at boot
 #   - iMac20,x speakers: stereo sink → /etc/wireplumber/wireplumber.conf.d/
@@ -17,6 +19,7 @@
 #                                      (generated from t2-tuned-hda.conf.in)
 #
 # Usage: sudo ./install.sh [--dry-run] [--force-fan-conf] [--disable-wifi] [--gdm-monitors]
+#                          [--fan-daemon | --no-fan-daemon]
 #
 #   --dry-run          Show what would be installed without making changes
 #   --force-fan-conf   Overwrite /etc/t2fand.conf with the shipped default even
@@ -31,6 +34,10 @@
 #                      remembered, so re-run it after changing resolution or
 #                      scale in Settings.  Typical use: 3840x2160 untiled on the
 #                      iMac 5K, so the greeter matches the session.
+#   --fan-daemon       Let t2fanrd drive the fan on macsmc kernels (t2 7.3+) too,
+#                      instead of the SMC's own curve (t2fanrd-macsmc.conf).
+#                      Remembered: later runs keep and update it.
+#   --no-fan-daemon    Remove it again; on macsmc the SMC's curve takes over.
 #
 set -Eeuo pipefail
 shopt -s nullglob
@@ -39,17 +46,25 @@ DRY_RUN=0
 FORCE_FAN_CONF=0
 DISABLE_WIFI=0
 GDM_MONITORS=0
+FAN_DAEMON_ON=0
+FAN_DAEMON_OFF=0
 while (( $# )); do
   case "$1" in
     --dry-run)        DRY_RUN=1 ;;
     --force-fan-conf) FORCE_FAN_CONF=1 ;;
     --disable-wifi)   DISABLE_WIFI=1 ;;
     --gdm-monitors)   GDM_MONITORS=1 ;;
+    --fan-daemon)     FAN_DAEMON_ON=1 ;;
+    --no-fan-daemon)  FAN_DAEMON_OFF=1 ;;
     # say/warn/err are not defined yet at this point in the file.
     *) printf "\033[1;31m[✗]\033[0m Unknown option: %s\n" "$1" >&2; exit 1 ;;
   esac
   shift
 done
+if (( FAN_DAEMON_ON && FAN_DAEMON_OFF )); then
+  printf "\033[1;31m[✗]\033[0m --fan-daemon and --no-fan-daemon exclude each other\n" >&2
+  exit 1
+fi
 
 [[ "${DEBUG:-0}" == "1" ]] && { PS4='+ ${BASH_SOURCE##*/}:${LINENO}: '; set -x; }
 trap 'ec=$?; echo "[✗] FAILED at ${BASH_SOURCE##*/}:${LINENO} → ${BASH_COMMAND} (exit $ec)"; exit $ec' ERR
@@ -205,6 +220,18 @@ for f in t2-tuned.bash t2-tuned-hda.conf.in t2-tuned-audio.sh; do
 done
 # shellcheck source=t2-tuned.bash
 source "${SRC_DIR}/t2-tuned.bash"
+
+# t2fanrd on macsmc (opt-in).  With neither flag an installed drop-in is the
+# memory of the choice.
+FAN_DROPIN="${UNIT_DIR}/t2fanrd.service.d/20-t2-macsmc.conf"
+FAN_BIN="${BIN_DIR}/t2fanrd-macsmc"
+fan_daemon=$FAN_DAEMON_ON
+if (( ! FAN_DAEMON_OFF )) && [[ -e "$FAN_DROPIN" ]]; then fan_daemon=1; fi
+if (( fan_daemon )); then
+  for f in t2fanrd-macsmc t2fanrd-macsmc.conf; do
+    [[ -f "${SRC_DIR}/$f" ]] || { err "Missing ${SRC_DIR}/$f"; exit 1; }
+  done
+fi
 
 require_root
 check_deps
@@ -478,6 +505,43 @@ if (( t2fanrd_pkg )); then
   retire_file "${BIN_DIR}/t2fanrd" "superseded by the packaged /usr/bin/t2fanrd"
 else
   install_file "${SRC_DIR}/t2fanrd" "${BIN_DIR}/t2fanrd" 0755
+fi
+
+if (( fan_daemon )); then
+  # install(1) unlinks its target first, so a running binary can be replaced.
+  install_file "${SRC_DIR}/t2fanrd-macsmc" "$FAN_BIN" 0755
+  install_file "${SRC_DIR}/t2fanrd-macsmc.conf" "$FAN_DROPIN"
+  # Hand-made test drop-ins: they sort after ours and would override it.
+  dev_dropin="${FAN_DROPIN%/*}/90-dev.conf"
+  had_dev_dropin=0
+  [[ ! -e "$dev_dropin" ]] || had_dev_dropin=1
+  retire_file "$dev_dropin" "would override ${FAN_DROPIN##*/}"
+  retire_file "${FAN_DROPIN%/*}/95-macsmc-test.conf" "would override ${FAN_DROPIN##*/}"
+  if (( had_dev_dropin )) && [[ -e "${BIN_DIR}/t2fanrd-dev" ]]; then
+    say "${BIN_DIR}/t2fanrd-dev is no longer used (left in place)"
+  fi
+elif (( FAN_DAEMON_OFF )) && [[ -e "$FAN_DROPIN" || -e "$FAN_BIN" ]]; then
+  # Stop first: the ExecStopPost that hands the fan back goes with the files.
+  fan_was_active=0
+  case "$(systemctl is-active t2fanrd.service 2>/dev/null || true)" in
+    active|activating|reloading) fan_was_active=1 ;;
+  esac
+  if (( DRY_RUN )); then
+    (( ! fan_was_active )) || say "Would stop t2fanrd.service, then start it again"
+  elif (( fan_was_active )); then
+    systemctl stop t2fanrd.service \
+      || warn "t2fanrd.service failed to stop — check: journalctl -u t2fanrd -b"
+  fi
+  retire_file "$FAN_DROPIN" "--no-fan-daemon"
+  retire_file "$FAN_BIN" "--no-fan-daemon"
+  if (( ! DRY_RUN )); then
+    systemctl daemon-reload
+    # On macsmc ExecCondition= now skips it; on applesmc the usual daemon runs.
+    if (( fan_was_active )); then
+      systemctl start t2fanrd.service \
+        || warn "t2fanrd.service failed to start — check: journalctl -u t2fanrd -b"
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -818,8 +882,8 @@ fi
 if ! (( DRY_RUN )); then systemctl daemon-reload; fi
 enable_service "amdgpu-warmfix.service"
 # The t2fanrd units are enabled on every kernel: on one with macsmc_acpi they
-# skip themselves at start (ExecCondition=), and the same install still serves
-# an older kernel left in the boot menu.  applesmc-late is enabled only while
+# skip themselves at start (ExecCondition=) unless --fan-daemon, and the same
+# install still serves an older kernel left in the boot menu.  applesmc-late is enabled only while
 # an installed kernel ships applesmc (see section 4).
 enable_service "t2fanrd.service"
 enable_service "t2fanrd-resume.service"
@@ -827,15 +891,34 @@ if (( have_applesmc )); then
   enable_service "applesmc-late.service"
 fi
 if "${SRC_DIR}/t2-facts.sh" macsmc; then
-  say "Fan: $(uname -r) drives the SMC with macsmc — the SMC's own curve runs the fan;"
-  say "  t2fanrd (and applesmc-late, where installed) skip themselves on this kernel"
+  if (( fan_daemon )); then
+    say "Fan: $(uname -r) drives the SMC with macsmc — t2fanrd runs the fan (--fan-daemon);"
+    say "  --no-fan-daemon gives it back to the SMC's own curve"
+  else
+    say "Fan: $(uname -r) drives the SMC with macsmc — the SMC's own curve runs the fan;"
+    say "  t2fanrd (and applesmc-late, where installed) skip themselves on this kernel."
+    say "  To let t2fanrd drive it instead: --fan-daemon"
+  fi
 fi
 
 # t2fanrd reads /etc/t2fand.conf and its unit file only at start, so a running
 # daemon keeps the old band and the old ExecStartPre until it restarts — a
 # reinstall that "rewrote" the config would otherwise change nothing until the
 # next boot.  try-restart: a daemon the user stopped on purpose stays stopped.
-if (( DRY_RUN )); then
+# An explicit --fan-daemon restarts it even if inactive: it was skipped so far.
+if (( FAN_DAEMON_ON )); then
+  if (( DRY_RUN )); then
+    say "Would restart t2fanrd.service"
+  else
+    # An earlier start-limit hit would refuse the restart.
+    systemctl reset-failed t2fanrd.service 2>/dev/null || true
+    if systemctl restart t2fanrd.service; then
+      say "Restarted t2fanrd.service — t2fanrd-macsmc is live"
+    else
+      warn "t2fanrd.service failed to start — check: journalctl -u t2fanrd -b"
+    fi
+  fi
+elif (( DRY_RUN )); then
   say "Would restart t2fanrd.service if running"
 elif systemctl is-active --quiet t2fanrd.service; then
   # Not fatal: a daemon that fails to come back must not abort the install

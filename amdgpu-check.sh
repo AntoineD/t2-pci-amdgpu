@@ -278,7 +278,8 @@ fi
 # Two set-ups, chosen by the running kernel:
 # - With macsmc_acpi (t2 kernels from 7.3 on), the SMC's own curve drives the
 #   fan, and t2fanrd and (where installed) applesmc-late skip themselves
-#   (ExecCondition=).
+#   (ExecCondition=).  With install.sh --fan-daemon (20-t2-macsmc.conf),
+#   t2fanrd-macsmc drives it instead, which needs macsmc_hwmon's fan_control=Y.
 #   applesmc must stay unloaded: it competes with macsmc for the SMC.
 # - Otherwise applesmc + t2fanrd.  A dead or restart-looping t2fanrd leaves the
 #   fan to the SMC, which on those kernels ran it loud at idle.  is-active
@@ -288,6 +289,13 @@ fan_line() {
   printf "  fan1: %s RPM (target %s, range %s–%s)\n" \
     "$(cat "$1/fan1_input" 2>/dev/null)" "$(cat "$1/$2" 2>/dev/null)" \
     "$(cat "$1/fan1_min" 2>/dev/null)" "$(cat "$1/fan1_max" 2>/dev/null)"
+}
+# The daemon reads the fan's maximum once at start and never exceeds it;
+# applesmc cold boots have read 2700 although the SMC runs the fan to ~3600.
+fan_limit_line() {
+  local max
+  max=$(journalctl -u t2fanrd -b -o cat --no-pager 2>/dev/null | sed -n 's/.*max_speed: \([0-9]*\).*/\1/p' | tail -n1)
+  [[ -z "$max" ]] || echo "  daemon's speed limit (from its last start): $max RPM"
 }
 echo
 say "Fan:"
@@ -308,7 +316,17 @@ if "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" macsmc; then
     fail "applesmc is loaded on a macsmc kernel — it competes with macsmc for the SMC (see /etc/modprobe.d/t2-applesmc.conf)"
   fi
   fan_control=$(cat /sys/module/macsmc_hwmon/parameters/fan_control 2>/dev/null)
-  if [[ "$fan_active" != active ]]; then
+  if [[ -e /etc/systemd/system/t2fanrd.service.d/20-t2-macsmc.conf ]]; then
+    fan_restarts=$(systemctl show -p NRestarts --value t2fanrd.service 2>/dev/null)
+    if [[ "$fan_active" == active && "${fan_restarts:-0}" == 0 && "$fan_control" == Y ]]; then
+      ok  "t2fanrd drives the fan through macsmc (${fan_exec:-unknown binary})"
+    else
+      fail "t2fanrd (--fan-daemon): ${fan_active:-unknown}, NRestarts=${fan_restarts:-?}, fan_control=${fan_control:-?} — see: journalctl -u t2fanrd -b"
+    fi
+    if [[ -n "$fan_exec" && "$fan_exec" != /usr/local/bin/t2fanrd-macsmc ]]; then
+      warn "  Runs ${fan_exec}, not /usr/local/bin/t2fanrd-macsmc — a later drop-in overrides it: systemctl cat t2fanrd"
+    fi
+  elif [[ "$fan_active" != active ]]; then
     ok  "SMC firmware curve drives the fan (macsmc kernel: t2fanrd not used)"
   elif [[ "$fan_control" == Y ]]; then
     warn "t2fanrd drives the fan through macsmc (fan_control=Y; ${fan_exec:-unknown binary}) — ExecCondition overridden"
@@ -342,10 +360,7 @@ else
       fail "fan1_manual=${manual:-?} — the SMC drives the fan on its own curve"
     fi
     fan_line "$smc" fan1_output
-    # The daemon reads fan1_max once at start and never exceeds it; cold-boot
-    # starts have read 2700 although the SMC runs the fan to ~3600.
-    logged_max=$(journalctl -u t2fanrd -b -o cat --no-pager 2>/dev/null | sed -n 's/.*max_speed: \([0-9]*\).*/\1/p' | tail -n1)
-    [[ -n "$logged_max" ]] && echo "  daemon's speed limit (from its last start): $logged_max RPM"
+    fan_limit_line
   fi
 fi
 

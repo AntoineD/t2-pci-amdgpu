@@ -16,7 +16,8 @@
 #          (default $T2_MODULES_ROOT, else /lib/modules) allows a test tree.
 #        t2-facts.sh macsmc
 #          exit 0 when the running kernel ships macsmc_acpi (the SMC's own curve
-#          then drives the fan).  The units keep their own inline ExecCondition=.
+#          then drives the fan, unless install.sh --fan-daemon).  The units keep
+#          their own inline ExecCondition=.
 set -Eeuo pipefail
 
 # The mic filter's limiter: file → package.
