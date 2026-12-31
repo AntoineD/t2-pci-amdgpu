@@ -570,16 +570,27 @@ fi
 # Navi 10 iMac20,x boards: keep memory-clock DPM out of the SMU's init request,
 # which their SMU hangs on (see amdgpu-navi10-imac.conf).  Matched on the exact
 # device and Apple subsystem IDs: other T2 GPUs keep full memory-clock DPM.
+# A kernel with an intact imac5k_table does not hang (31 of 31 power-off boots
+# on an iMac20,2).  modprobe.d applies to every installed kernel, so the mask
+# goes only when all of them have one.  A retired copy stays in each initramfs
+# until dracut runs: the closing check looks for it there.
 NAVI10_IMAC_CONF=/etc/modprobe.d/amdgpu-navi10-imac.conf
-navi10_imac=0
+navi10_imac=0 navi10_unmasked=0
 if [[ -n "${slot:-}" ]]; then
   if gpu_ids="$("${SRC_DIR}/t2-facts.sh" navi10-imac "/sys/bus/pci/devices/0000:${slot}.0")"; then
     navi10_imac=1
   fi
 fi
 if (( navi10_imac )); then
-  say "Navi 10 iMac GPU (${gpu_ids}): memory-clock DPM kept out of SMU init"
-  install_file "${SRC_DIR}/amdgpu-navi10-imac.conf" "$NAVI10_IMAC_CONF"
+  if imac5k_states="$("${SRC_DIR}/t2-facts.sh" imac5k-table)"; then
+    navi10_unmasked=1
+    say "Navi 10 iMac GPU (${gpu_ids}): every installed kernel has an intact imac5k_table — full memory-clock DPM"
+    retire_file "$NAVI10_IMAC_CONF" "no installed kernel needs the memory-clock mask"
+  else
+    need_mask="$(awk '$2 != "intact" { printf "%s%s (%s)", sep, $1, $2; sep = ", " }' <<<"$imac5k_states")"
+    say "Navi 10 iMac GPU (${gpu_ids}): memory-clock DPM kept out of SMU init, needed by: ${need_mask:-no installed kernel could be checked}"
+    install_file "${SRC_DIR}/amdgpu-navi10-imac.conf" "$NAVI10_IMAC_CONF"
+  fi
 else
   retire_file "$NAVI10_IMAC_CONF" "not a Navi 10 iMac GPU"
 fi
@@ -932,6 +943,9 @@ if "${SRC_DIR}/t2-facts.sh" macsmc; then
     say "Fan: $(uname -r) drives the SMC with macsmc — the SMC's own curve runs the fan;"
     say "  t2fanrd (and applesmc-late, where installed) skip themselves on this kernel."
     say "  To let t2fanrd drive it instead: --fan-daemon"
+    if (( navi10_unmasked )); then
+      say "  Without the memory-clock mask the SMC can lose its GPU temperature reading and surge the fan; --fan-daemon avoids it"
+    fi
   fi
 fi
 
@@ -1116,8 +1130,8 @@ for f in "${initramfs_inputs[@]}"; do
   m="$(mtime "$f")"
   if (( m > newest_input )); then newest_input=$m; fi
 done
-# A deleted input moves no mtime (the t2-wifi-off files, say), so look for
-# it inside the image instead.  lsinitrd needs root to read the image.
+# A deleted input moves no mtime (the t2-wifi-off files or the retired Navi 10
+# mask, say), so look for it inside the image instead.  lsinitrd needs root to read the image.
 missing_inputs=()
 for f in "${initramfs_inputs[@]}"; do
   [[ -e "$f" || -n "${pending[$f]:-}" ]] || missing_inputs+=("${f#/}")
@@ -1168,6 +1182,18 @@ for f in "$ACPI_IMG" \
          "${initramfs_inputs[@]}"; do
   if (( $(mtime "$f") > boot_time )); then reboot_why+=("$f (changed since boot)"); fi
 done
+# The retired Navi 10 mask is a deleted file, so no mtime shows that this boot
+# still runs with it.  Skipped when something else sets ppfeaturemask: a reboot
+# would not change that.
+if (( navi10_unmasked )) && [[ -z "${pending[$NAVI10_IMAC_CONF]:-}" ]]; then
+  live_mask="$(cat /sys/module/amdgpu/parameters/ppfeaturemask 2>/dev/null)" || live_mask=""
+  if [[ -n "$live_mask" ]] && (( (live_mask & 0x2) == 0 )) \
+     && ! grep -qF 'amdgpu.ppfeaturemask=' /proc/cmdline \
+     && ! grep -qsE '^[[:space:]]*options[[:space:]]+amdgpu[[:space:]].*ppfeaturemask=' \
+          /etc/modprobe.d/*.conf /run/modprobe.d/*.conf /usr/lib/modprobe.d/*.conf; then
+    reboot_why+=("amdgpu ppfeaturemask=${live_mask}: this boot still has the retired memory-clock mask")
+  fi
+fi
 if ! cmdline_ok "$(cat /proc/cmdline)"; then
   reboot_why+=("kernel parameters: /proc/cmdline lacks ${REQUIRED_PARAMS[*]} or has nomodeset without an amdgpu.modeset= override")
 fi

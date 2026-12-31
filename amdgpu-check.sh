@@ -52,33 +52,13 @@ else
 fi
 
 # --- Installed kernels with the broken imac5k_table quirk ---------------------
-# 7.2.9-310.t2 added an iMac20,x DMI quirk table, imac5k_table, without its {}
-# terminator: 0x2b0 bytes = 2 x 344-byte entries and no sentinel, so
-# dmi_check_system() reads past it.  Depending on the build that oopses the
-# probe or boots by luck (docs/gpu-boot.md, layer 4).  Flag such a kernel before it is
-# booted.  7.3.3-310.t2 ships it intact: 0x408 = the same two entries plus the
-# terminator.  The cursor flicker of the tiled 5K mode shows with both sizes,
-# so the overrun does not cause it.
-# Only 0x2b0 (broken) and 0x408 (intact) are known; any other size is reported
-# but not judged.
+# What the sizes mean: t2-facts.sh imac5k-table.  Flag a broken kernel before it
+# is booted.  The scan decompresses every amdgpu.ko, so it runs once: the
+# ppfeaturemask check below reads the same result.
 echo
 say "Installed kernels (amdgpu imac5k_table quirk):"
-# The decompressed module is tens of MB.  The file is made here, not inside
-# imac5k_size: that runs in a $(...) subshell, whose variables the EXIT trap
-# never sees, so an interrupted scan would leave the file behind.
-imac5k_tmp=$(mktemp) || imac5k_tmp=""
-trap '[[ -z "$imac5k_tmp" ]] || rm -f -- "$imac5k_tmp"' EXIT
-imac5k_size() {  # imac5k_size <amdgpu.ko[.xz|.zst]> — hex size, empty if absent
-  local ko=$1 rc=0
-  [[ -n "$imac5k_tmp" ]] || return 1
-  case "$ko" in
-    *.xz)  xz -dc "$ko"   >"$imac5k_tmp" 2>/dev/null ;;
-    *.zst) zstd -dcq "$ko" >"$imac5k_tmp" 2>/dev/null ;;
-    *)     cat "$ko"      >"$imac5k_tmp" ;;
-  esac || rc=1
-  (( rc )) || nm -S "$imac5k_tmp" 2>/dev/null | awk '$4 == "imac5k_table" { sub(/^0+/, "", $2); print $2 }'
-  return "$rc"
-}
+kstates=$("$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" imac5k-table)
+kstates_rc=$?  # 0: every installed kernel is intact
 if ! command -v nm >/dev/null; then
   warn "nm not found (binutils) — cannot inspect installed kernels"
 else
@@ -87,27 +67,23 @@ else
     default_kver=$(grubby --default-kernel 2>/dev/null)
     default_kver=${default_kver##*/vmlinuz-}
   fi
-  for kdir in /lib/modules/*/; do
-    kver=${kdir%/}; kver=${kver##*/}
-    ko=$(compgen -G "${kdir}kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko*" | head -n1)
-    [[ -n "$ko" ]] || continue
+  while read -r kver state size; do
+    [[ -n "$kver" ]] || continue
     tags=""
     [[ "$kver" == "$(uname -r)" ]] && tags+=" (running)"
     [[ "$kver" == "$default_kver" ]] && tags+=" (GRUB default)"
-    if ! size=$(imac5k_size "$ko"); then
-      warn "$kver$tags: could not decompress $ko"
-    elif [[ -z "$size" ]]; then
-      ok  "$kver$tags: no imac5k_table"
-    elif [[ "$size" == "2b0" ]]; then
-      fail "$kver$tags: BROKEN imac5k_table (0x2b0, no terminator) — reads past the table; may oops at probe"
-      [[ "$kver" == "$default_kver" ]] && \
-        fail "  It is the GRUB default. Pick another: grubby --set-default /boot/vmlinuz-<good version>"
-    elif [[ "$size" == "408" ]]; then
-      ok  "$kver$tags: imac5k_table intact (0x408, 2 entries + terminator)"
-    else
-      warn "$kver$tags: imac5k_table size 0x$size — not a known-broken size, unverified"
-    fi
-  done
+    case "$state" in
+      unreadable) warn "$kver$tags: could not decompress or read its amdgpu.ko" ;;
+      absent)     ok  "$kver$tags: no imac5k_table" ;;
+      broken)
+        fail "$kver$tags: BROKEN imac5k_table (0x2b0, no terminator) — reads past the table; may oops at probe"
+        [[ "$kver" == "$default_kver" ]] && \
+          fail "  It is the GRUB default. Pick another: grubby --set-default /boot/vmlinuz-<good version>"
+        ;;
+      intact)     ok  "$kver$tags: imac5k_table intact (0x408, 2 entries + terminator)" ;;
+      *)          warn "$kver$tags: imac5k_table size 0x$size — not a known-broken size, unverified" ;;
+    esac
+  done <<<"$kstates"
   [[ $EUID -eq 0 ]] || warn "Run as root to also check which kernel GRUB boots by default"
 fi
 
@@ -194,14 +170,31 @@ else
   else
     warn "DPM level: ${dpm:-unknown}, but $want is saved for boot — apply it with: sudo t2-gpu-dpm.sh $want"
   fi
-  # Navi 10 iMac20,x boards need memory-clock DPM kept out of SMU init
-  # (amdgpu-navi10-imac.conf); without it most cold probes fail.
+  # Navi 10 iMac20,x boards: on a kernel without an intact imac5k_table most
+  # cold probes fail unless memory-clock DPM is kept out of SMU init
+  # (amdgpu-navi10-imac.conf).  With one, display comes up before the SMU and
+  # the mask only costs performance.
   if "$(dirname "${BASH_SOURCE[0]}")/t2-facts.sh" navi10-imac "$gpu_dev" >/dev/null; then
     mask=$(cat /sys/module/amdgpu/parameters/ppfeaturemask 2>/dev/null)
-    if [[ -n "$mask" ]] && (( (mask & 0x2) == 0 )); then
-      ok  "ppfeaturemask=$mask: memory-clock DPM kept out of SMU init (Navi 10 iMac)"
+    read -r _ run_state run_size < <(awk -v k="$(uname -r)" '$1 == k' <<<"$kstates")
+    if [[ -z "$mask" ]]; then
+      warn "ppfeaturemask unknown — cannot tell whether memory-clock DPM is on (Navi 10 iMac)"
+    elif (( (mask & 0x2) == 0 )); then
+      if (( kstates_rc == 0 )); then
+        warn "ppfeaturemask=$mask: the mask is no longer needed and holds memory at its boot clock — re-run install.sh and rebuild the initramfs (or drop amdgpu.ppfeaturemask from the kernel command line if it is there)"
+      else
+        ok  "ppfeaturemask=$mask: memory-clock DPM kept out of SMU init (Navi 10 iMac)"
+      fi
+    elif [[ "$run_state" == intact ]]; then
+      ok  "ppfeaturemask=$mask: memory-clock DPM on; display comes up before the SMU on this kernel"
     else
-      warn "ppfeaturemask=${mask:-unknown} includes memory-clock DPM — cold probes on this board mostly fail; re-run install.sh and rebuild the initramfs"
+      case "$run_state" in
+        absent) why="the running kernel has no imac5k_table" ;;
+        broken) why="the running kernel's imac5k_table is broken" ;;
+        other)  why="the running kernel's imac5k_table size 0x$run_size is unverified" ;;
+        *)      why="the running kernel's amdgpu.ko could not be read" ;;
+      esac
+      warn "ppfeaturemask=$mask includes memory-clock DPM, and $why — cold probes on this board mostly fail; re-run install.sh and rebuild the initramfs"
     fi
   fi
   clocks=""
